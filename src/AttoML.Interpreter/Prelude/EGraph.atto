@@ -409,7 +409,9 @@ structure EGraph = {
     else
       let eg1 = applyRules (eg, rules) in
       let eg2 = rebuild eg1 in
-      saturate (eg2, rules, maxIters - 1),
+      (* No new nodes and no merges means the rules have nothing left to add *)
+      if nextId eg2 = nextId eg andalso List.length (classes eg2) = List.length (classes eg) then eg2
+      else saturate (eg2, rules, maxIters - 1),
 
   fun applyRules (eg, rules) =
     match rules with [] -> eg
@@ -418,79 +420,74 @@ structure EGraph = {
         applyRules (eg1, rest)
     end,
 
-  (* Extract minimum cost term *)
+  (* Extract the minimum cost term.
+     Merging can make an e-class contain itself (a = a * 1), so costs are computed bottom-up,
+     repeating until no class improves, instead of by recursion from the root. *)
   fun extract (eg, costFn, rootId) =
     let (cid, _) = find (eg, rootId) in
-    let (_, expr, _) = extractMemo (eg, costFn, cid, []) in
-    expr,
-
-  fun extractMemo (eg, costFn, id, memo) =
-    match assocFind (id, memo) with
-      result :: [] ->
-        let (cost, expr) = result in
-        (cost, expr, memo)
-    | [] ->
-        let nodes = match assocFind (id, classes eg) with ns :: [] -> ns | [] -> [] end in
-        let (bestCost, bestExpr, memo2) = extractBest (eg, costFn, nodes, 1000000.0, Expr.Const 0.0, memo) in
-        let memo3 = assocAdd (id, (bestCost, bestExpr), memo2) in
-        (bestCost, bestExpr, memo3)
+    match assocFind (cid, bestTerms (eg, costFn, [])) with
+      (_, expr) :: _ -> expr
+    | [] -> raise (Fail "e-class has no finite term")
     end,
 
-  fun extractBest (eg, costFn, nodes, bestCost, bestExpr, memo) =
-    match nodes with [] -> (bestCost, bestExpr, memo)
+  (* best: (int * (float * Expr)) list - cheapest known (cost, term) for each e-class *)
+  fun bestTerms (eg, costFn, best) =
+    let (best2, changed) = improveClasses (eg, costFn, classes eg, best, false) in
+    if changed then bestTerms (eg, costFn, best2) else best2,
+
+  fun improveClasses (eg, costFn, cls, best, changed) =
+    match cls with [] -> (best, changed)
+    | (id, nodes) :: rest ->
+        let current = assocFind (id, best) in
+        let (candidate, improved) = cheapest (eg, costFn, nodes, best, current, false) in
+        match candidate with
+          term :: _ ->
+            if improved then improveClasses (eg, costFn, rest, assocUpdate (id, term, best), true)
+            else improveClasses (eg, costFn, rest, best, changed)
+        | [] -> improveClasses (eg, costFn, rest, best, changed)
+        end
+    end,
+
+  fun cheapest (eg, costFn, nodes, best, current, improved) =
+    match nodes with [] -> (current, improved)
     | node :: rest ->
-        let (cost, expr, memo2) = extractNode (eg, costFn, node, memo) in
-        let (bc, be, memo3) = if cost < bestCost then (cost, expr, memo2) else (bestCost, bestExpr, memo2) in
-        extractBest (eg, costFn, rest, bc, be, memo3)
+        match (nodeTerm (eg, costFn node, node, best), current) with
+          ([], _) -> cheapest (eg, costFn, rest, best, current, improved)
+        | (term :: _, []) -> cheapest (eg, costFn, rest, best, [term], true)
+        | ((cost, expr) :: _, (oldCost, _) :: _) ->
+            if cost < oldCost then cheapest (eg, costFn, rest, best, [(cost, expr)], true)
+            else cheapest (eg, costFn, rest, best, current, improved)
+        end
     end,
 
-  fun extractNode (eg, costFn, node, memo) =
-    match node with ENode.EConst r ->
-        let cost = costFn (ENode.EConst r) in
-        (cost, Expr.Const r, memo)
-    | ENode.EVar v ->
-        let cost = costFn (ENode.EVar v) in
-        (cost, Expr.Var v, memo)
-    | ENode.EAdd (a, b) ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let (cb, eb, memo2) = extractMemo (eg, costFn, b, memo1) in
-        let cost = costFn (ENode.EAdd (a, b)) + ca + cb in
-        (cost, Expr.Add (ea, eb), memo2)
-    | ENode.ESub (a, b) ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let (cb, eb, memo2) = extractMemo (eg, costFn, b, memo1) in
-        let cost = costFn (ENode.ESub (a, b)) + ca + cb in
-        (cost, Expr.Sub (ea, eb), memo2)
-    | ENode.EMul (a, b) ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let (cb, eb, memo2) = extractMemo (eg, costFn, b, memo1) in
-        let cost = costFn (ENode.EMul (a, b)) + ca + cb in
-        (cost, Expr.Mul (ea, eb), memo2)
-    | ENode.EDiv (a, b) ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let (cb, eb, memo2) = extractMemo (eg, costFn, b, memo1) in
-        let cost = costFn (ENode.EDiv (a, b)) + ca + cb in
-        (cost, Expr.Div (ea, eb), memo2)
-    | ENode.EPow (a, b) ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let (cb, eb, memo2) = extractMemo (eg, costFn, b, memo1) in
-        let cost = costFn (ENode.EPow (a, b)) + ca + cb in
-        (cost, Expr.Pow (ea, eb), memo2)
-    | ENode.ESin a ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let cost = costFn (ENode.ESin a) + ca in
-        (cost, Expr.Sin ea, memo1)
-    | ENode.ECos a ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let cost = costFn (ENode.ECos a) + ca in
-        (cost, Expr.Cos ea, memo1)
-    | ENode.ELog a ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let cost = costFn (ENode.ELog a) + ca in
-        (cost, Expr.Log ea, memo1)
-    | ENode.ENeg a ->
-        let (ca, ea, memo1) = extractMemo (eg, costFn, a, memo) in
-        let cost = costFn (ENode.ENeg a) + ca in
-        (cost, Expr.Mul (Expr.Const (0.0 - 1.0), ea), memo1)
-    end
+  (* Term for one node, or [] while the cost of a child is still unknown *)
+  fun nodeTerm (eg, cost, node, best) =
+    match node with ENode.EConst r -> [(cost, Expr.Const r)]
+    | ENode.EVar v -> [(cost, Expr.Var v)]
+    | ENode.EAdd (a, b) -> binaryTerm (eg, cost, a, b, best, fun p -> Expr.Add p)
+    | ENode.ESub (a, b) -> binaryTerm (eg, cost, a, b, best, fun p -> Expr.Sub p)
+    | ENode.EMul (a, b) -> binaryTerm (eg, cost, a, b, best, fun p -> Expr.Mul p)
+    | ENode.EDiv (a, b) -> binaryTerm (eg, cost, a, b, best, fun p -> Expr.Div p)
+    | ENode.EPow (a, b) -> binaryTerm (eg, cost, a, b, best, fun p -> Expr.Pow p)
+    | ENode.ESin a -> unaryTerm (eg, cost, a, best, fun e -> Expr.Sin e)
+    | ENode.ECos a -> unaryTerm (eg, cost, a, best, fun e -> Expr.Cos e)
+    | ENode.ELog a -> unaryTerm (eg, cost, a, best, fun e -> Expr.Log e)
+    | ENode.ENeg a -> unaryTerm (eg, cost, a, best, fun e -> Expr.Mul (Expr.Const (-1.0), e))
+    end,
+
+  fun unaryTerm (eg, cost, a, best, build) =
+    match childTerm (eg, a, best) with
+      (ca, ea) :: _ -> [(cost + ca, build ea)]
+    | [] -> []
+    end,
+
+  fun binaryTerm (eg, cost, a, b, best, build) =
+    match (childTerm (eg, a, best), childTerm (eg, b, best)) with
+      ((ca, ea) :: _, (cb, eb) :: _) -> [(cost + ca + cb, build (ea, eb))]
+    | _ -> []
+    end,
+
+  fun childTerm (eg, id, best) =
+    let (cid, _) = find (eg, id) in
+    assocFind (cid, best)
 }

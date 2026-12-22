@@ -18,16 +18,14 @@ structure MathUtils = {
   fun sumList xs =
     match xs with
         []      => 0
-      | x :: xr => x + sumList xr,
+      | x :: xr => x + sumList xr
+    end,
 
   (* A function with local let bindings *)
   fun normalize (x, y) =
-    let
-      val h = hypotenuse (x, y)
-    in
-      if h = 0.0 then (0.0, 0.0)
-      else (x / h, y / h)
-    ,
+    let h = hypotenuse (x, y) in
+    if h = 0.0 then (0.0, 0.0)
+    else (x / h, y / h),
 
   (* Function calling another structure member *)
   fun sumOfSquares x y = add (square x) (square y),
@@ -47,5 +45,3 @@ val test4 = sumList [1, 2, 3, 4, 5]  (* Should be 15 *)
 val test5 = normalize (3.0, 4.0)  (* Should be (0.6, 0.8) *)
 val test6 = sumOfSquares 3 4    (* Should be 25 *)
 
-(* Print a result *)
-test1

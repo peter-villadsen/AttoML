@@ -4,7 +4,7 @@ let _ = TextIO.print "=== Parser Monad Demo ===\n\n" in
 
 (* Example 1: Basic character parsing *)
 let _ = TextIO.print "1. Basic Parsing:\n" in
-let result1 = Parser.run (Parser.char 'a') "abc" in
+let result1 = Parser.run (Parser.char "a") "abc" in
 let _ = match result1 with
     Some (c, rest) -> TextIO.print ("   Parsed '" ^ c ^ "', remaining: \"" ^ rest ^ "\"\n")
   | None -> TextIO.print ("   Parse failed\n")
@@ -13,8 +13,8 @@ end in
 (* Example 2: Sequencing with bind *)
 let _ = TextIO.print "\n2. Sequencing Parsers (bind):\n" in
 let twoChars =
-    Parser.bind (Parser.char 'h') (fun c1 ->
-        Parser.bind (Parser.char 'i') (fun c2 ->
+    Parser.bind (Parser.char "h") (fun c1 ->
+        Parser.bind (Parser.char "i") (fun c2 ->
             Parser.pure (c1, c2)
         )
     )
@@ -28,7 +28,7 @@ end in
 
 (* Example 3: Choice (orElse) *)
 let _ = TextIO.print "\n3. Choice Between Parsers:\n" in
-let aOrB = Parser.orElse (Parser.char 'a') (Parser.char 'b') in
+let aOrB = Parser.orElse (Parser.char "a") (Parser.char "b") in
 let result3a = Parser.run aOrB "apple" in
 let result3b = Parser.run aOrB "banana" in
 let _ = match result3a with
@@ -71,7 +71,7 @@ end in
 
 (* Example 7: Parsing a list of numbers *)
 let _ = TextIO.print "\n7. Parsing Comma-Separated Numbers:\n" in
-let csvNumbers = Parser.sepBy Parser.number (Parser.char ',') in
+let csvNumbers = Parser.sepBy Parser.number (Parser.char ",") in
 let result7 = Parser.run csvNumbers "1,2,3,4" in
 let _ = match result7 with
     Some (nums, rest) ->
@@ -85,7 +85,7 @@ end in
 let _ = TextIO.print "\n8. Parsing Key-Value Pairs:\n" in
 let keyValue =
     Parser.bind Parser.identifier (fun key ->
-        Parser.bind (Parser.char '=') (fun _ ->
+        Parser.bind (Parser.char "=") (fun _ ->
             Parser.bind Parser.number (fun value ->
                 Parser.pure (key, value)
             )
@@ -101,7 +101,7 @@ end in
 
 (* Example 9: Between delimiters *)
 let _ = TextIO.print "\n9. Parsing Between Brackets:\n" in
-let bracketedNumber = Parser.between (Parser.char '[') (Parser.char ']') Parser.number in
+let bracketedNumber = Parser.between (Parser.char "[") (Parser.char "]") Parser.number in
 let result9 = Parser.run bracketedNumber "[123]" in
 let _ = match result9 with
     Some (n, rest) ->

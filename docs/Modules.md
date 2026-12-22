@@ -3,7 +3,7 @@
 Syntax:
 - `structure Name = { let x = expr, let y = expr }`
 - `signature Sig = { val x : int, val f : int -> int }`
-- `structure Name : Sig = { ... }` checks that all `val`s exist; type annotations are parsed and used in type env for checking basic presence.
+- `structure Name : Sig = { ... }` checks that all members of the signature exist and have the required types. See [HindleyMilner.md](HindleyMilner.md).
 - `open Name` brings `x` into scope, in addition to `Name.x` qualified access.
 
 Processing:

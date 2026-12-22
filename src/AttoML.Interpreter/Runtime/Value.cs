@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using AttoML.Core.Parsing;
 using System.Numerics;
 
 namespace AttoML.Interpreter.Runtime
@@ -89,6 +91,10 @@ namespace AttoML.Interpreter.Runtime
         public override string ToString() => "[" + string.Join(", ", Items.Select(x => x.ToString())) + "]";
     }
 
+    /// <summary>
+    /// Structural equality of values, as used by '=', sets and maps. Functions and streams are only
+    /// equal to themselves; the type checker does not allow comparing those with '='.
+    /// </summary>
     public sealed class ValueEqualityComparer : IEqualityComparer<Value>
     {
         public static readonly ValueEqualityComparer Instance = new ValueEqualityComparer();
@@ -119,7 +125,8 @@ namespace AttoML.Interpreter.Runtime
                     t1.Items.Zip(t2.Items).All(pair => ValuesEqual(pair.First, pair.Second)),
                 (ListVal l1, ListVal l2) => l1.Items.Count == l2.Items.Count &&
                     l1.Items.Zip(l2.Items).All(pair => ValuesEqual(pair.First, pair.Second)),
-                (AdtVal a1, AdtVal a2) => a1.Equals(a2),
+                (AdtVal a1, AdtVal a2) => a1.Ctor == a2.Ctor &&
+                    (a1.Payload == null ? a2.Payload == null : a2.Payload != null && ValuesEqual(a1.Payload, a2.Payload)),
                 (RecordVal r1, RecordVal r2) => r1.Fields.Count == r2.Fields.Count &&
                     r1.Fields.All(kv => r2.Fields.ContainsKey(kv.Key) && ValuesEqual(kv.Value, r2.Fields[kv.Key])),
                 (SetVal s1, SetVal s2) => s1.Elements.Count == s2.Elements.Count && s1.Elements.All(e => s2.Elements.Contains(e, Instance)),
@@ -141,10 +148,11 @@ namespace AttoML.Interpreter.Runtime
                 UnitVal => 0,
                 TupleVal t => t.Items.Aggregate(0, (hash, elem) => unchecked(hash * 397 ^ GetValueHashCode(elem))),
                 ListVal l => l.Items.Aggregate(0, (hash, elem) => unchecked(hash * 397 ^ GetValueHashCode(elem))),
-                AdtVal a => a.GetHashCode(),
-                RecordVal r => r.Fields.Aggregate(0, (hash, kv) => unchecked(hash * 397 ^ kv.Key.GetHashCode() ^ GetValueHashCode(kv.Value))),
-                SetVal s => s.Elements.Aggregate(0, (hash, elem) => unchecked(hash * 397 ^ GetValueHashCode(elem))),
-                MapVal m => m.Entries.Aggregate(0, (hash, kv) => unchecked(hash * 397 ^ GetValueHashCode(kv.Key) ^ GetValueHashCode(kv.Value))),
+                AdtVal a => unchecked(a.Ctor.GetHashCode() * 397 ^ (a.Payload == null ? 0 : GetValueHashCode(a.Payload))),
+                // Added up, because equal records, sets and maps can list their contents in different orders
+                RecordVal r => r.Fields.Aggregate(0, (hash, kv) => unchecked(hash + (kv.Key.GetHashCode() * 397 ^ GetValueHashCode(kv.Value)))),
+                SetVal s => s.Elements.Aggregate(0, (hash, elem) => unchecked(hash + GetValueHashCode(elem))),
+                MapVal m => m.Entries.Aggregate(0, (hash, kv) => unchecked(hash + (GetValueHashCode(kv.Key) * 397 ^ GetValueHashCode(kv.Value)))),
                 _ => v.GetHashCode()
             };
         }
@@ -191,80 +199,61 @@ namespace AttoML.Interpreter.Runtime
         }
         public override string ToString() => Payload == null ? $"<{Ctor}>" : $"<{Ctor} {Payload}>";
 
-        public override bool Equals(object? obj)
-        {
-            if (obj is not AdtVal other) return false;
-            if (Ctor != other.Ctor) return false;
-            if (Payload == null && other.Payload == null) return true;
-            if (Payload == null || other.Payload == null) return false;
-            return ValuesEqual(Payload, other.Payload);
-        }
+        public override bool Equals(object? obj) => obj is AdtVal other && ValueEqualityComparer.Instance.Equals(this, other);
 
-        public override int GetHashCode()
-        {
-            unchecked
-            {
-                int hash = Ctor.GetHashCode();
-                if (Payload != null)
-                {
-                    hash = hash * 397 ^ GetValueHashCode(Payload);
-                }
-                return hash;
-            }
-        }
-
-        private static bool ValuesEqual(Value v1, Value v2)
-        {
-            return (v1, v2) switch
-            {
-                (IntVal i1, IntVal i2) => i1.Value == i2.Value,
-                (FloatVal f1, FloatVal f2) => f1.Value == f2.Value,
-                (IntInfVal ii1, IntInfVal ii2) => ii1.Value == ii2.Value,
-                (StringVal s1, StringVal s2) => s1.Value == s2.Value,
-                (BoolVal b1, BoolVal b2) => b1.Value == b2.Value,
-                (UnitVal, UnitVal) => true,
-                (TupleVal t1, TupleVal t2) => t1.Items.Count == t2.Items.Count &&
-                    t1.Items.Zip(t2.Items).All(pair => ValuesEqual(pair.First, pair.Second)),
-                (ListVal l1, ListVal l2) => l1.Items.Count == l2.Items.Count &&
-                    l1.Items.Zip(l2.Items).All(pair => ValuesEqual(pair.First, pair.Second)),
-                (AdtVal a1, AdtVal a2) => a1.Equals(a2),
-                (RecordVal r1, RecordVal r2) => r1.Fields.Count == r2.Fields.Count &&
-                    r1.Fields.All(kv => r2.Fields.ContainsKey(kv.Key) && ValuesEqual(kv.Value, r2.Fields[kv.Key])),
-                _ => ReferenceEquals(v1, v2)
-            };
-        }
-
-        private static int GetValueHashCode(Value v)
-        {
-            return v switch
-            {
-                IntVal i => i.Value.GetHashCode(),
-                FloatVal f => f.Value.GetHashCode(),
-                IntInfVal ii => ii.Value.GetHashCode(),
-                StringVal s => s.Value.GetHashCode(),
-                BoolVal b => b.Value.GetHashCode(),
-                UnitVal => 0,
-                TupleVal t => t.Items.Aggregate(0, (hash, elem) => unchecked(hash * 397 ^ GetValueHashCode(elem))),
-                ListVal l => l.Items.Aggregate(0, (hash, elem) => unchecked(hash * 397 ^ GetValueHashCode(elem))),
-                AdtVal a => a.GetHashCode(),
-                RecordVal r => r.Fields.Aggregate(0, (hash, kv) => unchecked(hash * 397 ^ kv.Key.GetHashCode() ^ GetValueHashCode(kv.Value))),
-                _ => v.GetHashCode()
-            };
-        }
+        public override int GetHashCode() => ValueEqualityComparer.Instance.GetHashCode(this);
     }
 
+    /// <summary>
+    /// A function value: either a builtin implemented by a host delegate, or an AttoML function.
+    /// AttoML functions expose their body so the evaluator can enter them without using host stack.
+    /// </summary>
     public sealed class ClosureVal : Value
     {
-        public Func<Value, Value> Func
-        {
-            get;
-        }
+        private readonly Func<Value, Value>? _builtin;
+        private readonly Evaluator? _evaluator;
+        private readonly string? _param;
+        private readonly Expr? _body;
+        private readonly Env? _env;
+
         public ClosureVal(Func<Value, Value> f)
         {
-            Func = f;
+            _builtin = f;
         }
+
+        internal ClosureVal(Evaluator evaluator, string param, Expr body, Env env)
+        {
+            _evaluator = evaluator;
+            _param = param;
+            _body = body;
+            _env = env;
+        }
+
+        public Func<Value, Value> Func => _builtin ?? Invoke;
+
         public override string ToString() => "<fun>";
-        public Value Invoke(Value arg) => Func(arg);
+
+        public Value Invoke(Value arg)
+        {
+            return TryEnter(arg, out var body, out var env) ? _evaluator!.Eval(body, env) : _builtin!(arg);
+        }
+
+        /// <summary>
+        /// For an AttoML function, yields the body and the environment to evaluate it in.
+        /// Returns false for builtins.
+        /// </summary>
+        internal bool TryEnter(Value arg, [NotNullWhen(true)] out Expr? body, [NotNullWhen(true)] out Env? env)
+        {
+            if (_body == null)
+            {
+                body = null;
+                env = null;
+                return false;
+            }
+            body = _body;
+            env = _env!.Extend(_param!, arg);
+            return true;
+        }
     }
 
     public sealed class ModuleVal : Value

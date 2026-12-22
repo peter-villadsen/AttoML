@@ -70,7 +70,7 @@ let originalComputation =
     )
 in
 let filterDebug = fun logs ->
-    List.filter (fun log -> not (String.startsWith "DEBUG" log)) logs
+    List.filter (fun log -> not (String.isPrefix "DEBUG" log)) logs
 in
 let censored = Writer.censor filterDebug originalComputation in
 let _ = TextIO.print "   Original logs:\n" in
@@ -95,7 +95,7 @@ let _ = TextIO.print ("   Results: [" ^ resultsStr ^ "]\n") in
 (* Example 7: Complex traced computation *)
 let _ = TextIO.print "\n7. Complex Traced Computation:\n" in
 let factorial = fun n ->
-    let rec helper = fun acc -> fun k ->
+    let rec helper acc = fun k ->
         if k <= 1 then
             Writer.bind (Writer.tell ("factorial(" ^ String.ofInt n ^ ") = " ^ String.ofInt acc ^ "\n")) (fun _ ->
                 Writer.pure acc

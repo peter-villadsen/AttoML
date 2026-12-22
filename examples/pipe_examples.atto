@@ -20,7 +20,7 @@ val example3 =
     |> Option.map (fun x -> x * 3)
     |> Option.filter (fun x -> x > 20)
     |> Option.map (fun x -> x + 100)
-    |> Option.getOr 0
+    |> (fun opt -> Option.getOr opt 0)
     (* Result: 130 *)
 
 (* Example 4: String manipulation *)
@@ -56,7 +56,7 @@ val example7 =
     15
     |> (fun x -> x - 5)
     |> processValue
-    |> (fun r -> match r with Ok v -> v * 2 | Error _ -> 0)
+    |> (fun r -> match r with Ok v -> v * 2 | Error _ -> 0 end)
     (* Result: 20 *)
 
 (* Example 8: Combining list operations *)

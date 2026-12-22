@@ -67,8 +67,7 @@ structure Parser = {
     fun string str =
         Parser (fun input ->
             let len = String.size str in
-            let prefix = String.substring input 0 len in
-            if prefix = str then
+            if String.isPrefix str input then
                 Some (str, String.substring input len (String.size input - len))
             else
                 None
@@ -119,10 +118,10 @@ structure Parser = {
             (pure []),
 
     (* Parse between opening and closing *)
-    fun between open close p =
-        bind open (fun _ ->
+    fun between opener closer p =
+        bind opener (fun _ ->
             bind p (fun x ->
-                bind close (fun _ ->
+                bind closer (fun _ ->
                     pure x
                 )
             )
@@ -137,18 +136,11 @@ structure Parser = {
 
     (* Parse a digit character *)
     val digit =
-        satisfy (fun c ->
-            let code = String.sub (c, 0) in
-            code >= String.sub ("0", 0) andalso code <= String.sub ("9", 0)
-        ),
+        satisfy Char.isDigit,
 
     (* Parse a letter *)
     val letter =
-        satisfy (fun c ->
-            let code = String.sub (c, 0) in
-            (code >= String.sub ("a", 0) andalso code <= String.sub ("z", 0)) orelse
-            (code >= String.sub ("A", 0) andalso code <= String.sub ("Z", 0))
-        ),
+        satisfy Char.isAlpha,
 
     (* Parse whitespace *)
     val space = (satisfy (fun c -> c = " " orelse c = "\n" orelse c = "\t")),

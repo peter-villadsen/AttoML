@@ -1,62 +1,63 @@
 (* E-Graph LaTeX Demo - Demonstrating equality saturation for LaTeX optimization *)
 
 (* Example 1: Factoring *)
-let ex1 = LaTeX.showOptimization "a*b + a*c";;
+val ex1 = LaTeX.showOptimization "a*b + a*c"
 
 (* Example 2: More complex factoring *)
-let ex2 = LaTeX.showOptimization "a*(b+c) + a*d";;
+val ex2 = LaTeX.showOptimization "a*(b+c) + a*d"
 
 (* Example 3: Fraction combination *)
-let ex3 = LaTeX.showOptimization "x/y + z/y";;
+val ex3 = LaTeX.showOptimization "x/y + z/y"
 
 (* Example 4: Power laws *)
-let ex4 = LaTeX.showOptimization "x^2 * x^3";;
+val ex4 = LaTeX.showOptimization "x^2 * x^3"
 
 (* Example 5: Nested expressions *)
-let ex5 = LaTeX.showOptimization "(a+b)*(a+b)";;
+val ex5 = LaTeX.showOptimization "(a+b)*(a+b)"
 
 (* Example 6: Division simplification *)
-let ex6 = LaTeX.showOptimization "2*x + 3*x";;
+val ex6 = LaTeX.showOptimization "2*x + 3*x"
 
 (* Example 7: With symbolic differentiation *)
-let derivative = SymCalc.diff ("x", SymCalc.parse "x^3 + x^2");;
-let optimized = LaTeXRewrite.optimizeForLatex (derivative, 10);;
-let ex7 = LaTeX.toLatex optimized;;
+val derivative = SymCalc.simplify (SymCalc.diff ("x", SymCalc.parse "x^3 + x^2"))
+val optimized = LaTeXRewrite.optimizeForLatex (derivative, 10)
+val ex7 = LaTeX.toLatex optimized
 
 (* Example 8: Format a complex expression *)
-let ex8 = LaTeX.formatOptimized ("sin(x)^2 + cos(x)^2", 10);;
+val ex8 = LaTeX.formatOptimized ("sin(x)^2 + cos(x)^2", 10)
 
 (* Display results *)
-print "=== E-Graph LaTeX Optimization Demo ===\n\n";;
-print "Example 1: Factoring\n";;
-print ex1;;
-print "\n";;
+let _ = TextIO.print "=== E-Graph LaTeX Optimization Demo ===\n\n" in
+let _ = TextIO.print "Example 1: Factoring\n" in
+let _ = TextIO.print ex1 in
+let _ = TextIO.print "\n" in
 
-print "Example 2: More complex factoring\n";;
-print ex2;;
-print "\n";;
+let _ = TextIO.print "Example 2: More complex factoring\n" in
+let _ = TextIO.print ex2 in
+let _ = TextIO.print "\n" in
 
-print "Example 3: Fraction combination\n";;
-print ex3;;
-print "\n";;
+let _ = TextIO.print "Example 3: Fraction combination\n" in
+let _ = TextIO.print ex3 in
+let _ = TextIO.print "\n" in
 
-print "Example 4: Power laws\n";;
-print ex4;;
-print "\n";;
+let _ = TextIO.print "Example 4: Power laws\n" in
+let _ = TextIO.print ex4 in
+let _ = TextIO.print "\n" in
 
-print "Example 5: Nested expressions\n";;
-print ex5;;
-print "\n";;
+let _ = TextIO.print "Example 5: Nested expressions\n" in
+let _ = TextIO.print ex5 in
+let _ = TextIO.print "\n" in
 
-print "Example 6: Division simplification\n";;
-print ex6;;
-print "\n";;
+let _ = TextIO.print "Example 6: Division simplification\n" in
+let _ = TextIO.print ex6 in
+let _ = TextIO.print "\n" in
 
-print "Example 7: Derivative optimization\n";;
-print "Derivative of x^3 + x^2:\n";;
-print ex7;;
-print "\n\n";;
+let _ = TextIO.print "Example 7: Derivative optimization\n" in
+let _ = TextIO.print "Derivative of x^3 + x^2:\n" in
+let _ = TextIO.print ex7 in
+let _ = TextIO.print "\n\n" in
 
-print "Example 8: Trig identity\n";;
-print ex8;;
-print "\n";;
+let _ = TextIO.print "Example 8: Trig identity\n" in
+let _ = TextIO.print ex8 in
+let _ = TextIO.print "\n" in
+()

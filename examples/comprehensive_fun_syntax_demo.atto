@@ -27,7 +27,8 @@ structure MathUtils = {
   (* Function with pattern matching *)
   fun isPositive x = match x with
       0 -> false
-    | _ -> if x > 0 then true else false,
+    | _ -> if x > 0 then true else false
+    end,
 
   (* Backward compatibility - let still works *)
   let e = 2.71828

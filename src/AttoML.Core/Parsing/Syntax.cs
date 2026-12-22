@@ -60,6 +60,8 @@ namespace AttoML.Core.Parsing
     public sealed class OpenDecl : ModuleDecl { public string Name; public OpenDecl(string n){Name=n;} }
     public sealed class TypeDecl : ModuleDecl { public string Name; public List<string> TypeParams; public List<TypeCtorDecl> Ctors; public TypeDecl(string n, List<string> typeParams, List<TypeCtorDecl> ctors){Name=n; TypeParams=typeParams; Ctors=ctors;} }
     public sealed class ValDecl : ModuleDecl { public string Name; public Parsing.TypeExpr? TypeAnn; public Expr Expr; public ValDecl(string n, Parsing.TypeExpr? t, Expr e){Name=n; TypeAnn=t; Expr=e;} }
+    /// <summary>A top-level expression that is followed by further declarations or expressions.</summary>
+    public sealed class ExprDecl : ModuleDecl { public Expr Expr; public ExprDecl(Expr e){Expr=e;} }
     public sealed class ExceptionDecl : ModuleDecl { public string Name; public TypeExpr? PayloadType; public ExceptionDecl(string n, TypeExpr? t){Name=n; PayloadType=t;} }
     public sealed class TypeCtorDecl { public string Name; public TypeExpr? PayloadType; public TypeCtorDecl(string n, TypeExpr? t){Name=n; PayloadType=t;} }
 
@@ -72,5 +74,5 @@ namespace AttoML.Core.Parsing
     public sealed class TypeVar : TypeExpr { public string Name; public TypeVar(string n){Name=n;} }
     public sealed class TypeArrow : TypeExpr { public TypeExpr From, To; public TypeArrow(TypeExpr f, TypeExpr t){From=f; To=t;} }
     public sealed class TypeTuple : TypeExpr { public List<TypeExpr> Items; public TypeTuple(List<TypeExpr> items){Items=items;} }
-    public sealed class TypeApp : TypeExpr { public TypeExpr Base; public string Constructor; public TypeApp(TypeExpr b, string c){Base=b; Constructor=c;} }
+    public sealed class TypeApp : TypeExpr { public List<TypeExpr> Args; public string Constructor; public TypeApp(List<TypeExpr> args, string c){Args=args; Constructor=c;} }
 }

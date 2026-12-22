@@ -69,12 +69,17 @@ namespace AttoML.Core.Parsing
             throw new ParseException($"Expected identifier{contextMsg}, got {Kind}");
         }
 
+        /// <summary>
+        /// Parses a whole source text. A final expression is returned separately; expressions that
+        /// have a val declaration or another expression after them are ExprDecls among the modules,
+        /// so that everything can be evaluated in source order.
+        /// </summary>
         public (List<ModuleDecl> modules, Expr? expr) ParseCompilationUnit()
         {
             var modules = new List<ModuleDecl>();
-            Expr? lastExpr = null;
             while (Kind != TokenKind.EOF)
             {
+                if (Match(TokenKind.SemiSemi)) continue;
                 if (Kind == TokenKind.Structure)
                 {
                     modules.Add(ParseStructure());
@@ -105,10 +110,16 @@ namespace AttoML.Core.Parsing
                 }
                 else
                 {
-                    lastExpr = ParseExpr();
+                    modules.Add(new ExprDecl(ParseExpr()));
                 }
             }
-            return (modules, lastExpr);
+            int last = modules.FindLastIndex(d => d is ValDecl or ExprDecl);
+            if (last >= 0 && modules[last] is ExprDecl final)
+            {
+                modules.RemoveAt(last);
+                return (modules, final.Expr);
+            }
+            return (modules, null);
         }
 
         private bool IsTopLevelFunDecl()
@@ -129,7 +140,7 @@ namespace AttoML.Core.Parsing
 
         private ValDecl ParseTopLevelFunDecl()
         {
-            // fun name p1 p2 ... = body  ==>  val name = fun p1 -> fun p2 -> ... -> body
+            // fun name p1 p2 ... = body  ==>  val name = let rec name p1 = fun p2 -> ... -> body in name
             // where each pi can be an identifier or a tuple pattern in parentheses.
             Expect(TokenKind.Fun);
             var name = Expect(TokenKind.Identifier).Text;
@@ -176,7 +187,8 @@ namespace AttoML.Core.Parsing
                     desugared = new Fun(pname, match);
                 }
             }
-            return new ValDecl(name, null, desugared);
+            var outer = (Fun)desugared;
+            return new ValDecl(name, null, new LetRec(name, outer.Param, null, outer.Body, new Var(name)));
         }
 
         private ValDecl ParseTopValDecl()
@@ -327,23 +339,75 @@ namespace AttoML.Core.Parsing
             }
         }
 
+        // Binary operators from loosest to tightest. Application binds tighter than all of them,
+        // and 'handle' looser.
+        private enum Precedence { None, OrElse, AndThen, Relational, Pipe, Cons, Additive, Multiplicative }
+
         private Expr ParseApp()
         {
-            var expr = ParseAtom();
+            var expr = ParseBinary(Precedence.OrElse);
+            while (Match(TokenKind.Handle))
+            {
+                expr = new Handle(expr, ParseHandleCases());
+            }
+            return expr;
+        }
+
+        private Precedence OperatorPrecedence()
+        {
+            switch (Kind)
+            {
+                case TokenKind.OrElse: return Precedence.OrElse;
+                case TokenKind.AndThen: return Precedence.AndThen;
+                case TokenKind.Equals:
+                case TokenKind.EqEq:
+                case TokenKind.NotEqual:
+                case TokenKind.BangEq:
+                case TokenKind.LessThan:
+                case TokenKind.GreaterThan:
+                case TokenKind.LessEqual:
+                case TokenKind.GreaterEqual: return Precedence.Relational;
+                case TokenKind.Pipe: return Precedence.Pipe;
+                case TokenKind.At:
+                case TokenKind.ColonColon: return Precedence.Cons;
+                case TokenKind.Plus:
+                case TokenKind.Minus:
+                case TokenKind.Caret: return Precedence.Additive;
+                case TokenKind.Star:
+                case TokenKind.Slash: return Precedence.Multiplicative;
+                case TokenKind.Identifier:
+                    return Peek().Text switch
+                    {
+                        "or" => Precedence.OrElse,
+                        "and" => Precedence.AndThen,
+                        "div" or "mod" => Precedence.Multiplicative,
+                        _ => Precedence.None
+                    };
+                default: return Precedence.None;
+            }
+        }
+
+        // Precedence climbing: parses operators binding at least as tightly as 'min'
+        private Expr ParseBinary(Precedence min)
+        {
+            var left = ParseApplication();
             while (true)
             {
-                if (ShouldStopParsing()) break;
-                if (Kind == TokenKind.Comma) break;
+                var prec = OperatorPrecedence();
+                if (prec == Precedence.None || prec < min) return left;
+                var op = Next();
+                // '::' and '@' associate to the right, everything else to the left
+                var right = ParseBinary(prec == Precedence.Cons ? prec : prec + 1);
+                left = MakeBinary(op, left, right);
+            }
+        }
 
-                if (TryParseListOperator(ref expr)) continue;
-                if (TryParseArithmeticOperator(ref expr)) continue;
-                if (TryParseRelationalOperator(ref expr)) continue;
-                if (TryParseBooleanOperator(ref expr)) continue;
-                if (TryParsePipeOperator(ref expr)) continue;
-                if (TryParseHandleOperator(ref expr)) continue;
-
-                var arg = ParseAtom();
-                expr = new App(expr, arg);
+        private Expr ParseApplication()
+        {
+            var expr = ParseAtom();
+            while (!ShouldStopParsing() && OperatorPrecedence() == Precedence.None)
+            {
+                expr = new App(expr, ParseAtom());
             }
             return expr;
         }
@@ -353,7 +417,8 @@ namespace AttoML.Core.Parsing
             if (Kind == TokenKind.RParen || Kind == TokenKind.RBracket || Kind == TokenKind.EOF ||
                 Kind == TokenKind.In || Kind == TokenKind.Then || Kind == TokenKind.Else ||
                 Kind == TokenKind.RBrace || Kind == TokenKind.With || Kind == TokenKind.End ||
-                Kind == TokenKind.Bar)
+                Kind == TokenKind.Bar || Kind == TokenKind.Comma || Kind == TokenKind.Handle ||
+                Kind == TokenKind.SemiSemi)
             {
                 return true;
             }
@@ -361,272 +426,42 @@ namespace AttoML.Core.Parsing
             if (Kind == TokenKind.Let || Kind == TokenKind.Fun || Kind == TokenKind.Fn ||
                 Kind == TokenKind.If || Kind == TokenKind.Match || Kind == TokenKind.Structure ||
                 Kind == TokenKind.Signature || Kind == TokenKind.Open || Kind == TokenKind.Type ||
-                Kind == TokenKind.Val)
+                Kind == TokenKind.Val || Kind == TokenKind.Exception)
             {
                 return true;
             }
             return false;
         }
 
-        private bool TryParseListOperator(ref Expr expr)
+        // Operators are rewritten to calls of builtin functions, see docs/Operators.md
+        private static Expr MakeBinary(Token op, Expr left, Expr right)
         {
-            // Handle infix '@' for list append: left @ right -> List.append left right
-            if (Kind == TokenKind.At)
-            {
-                Next();
-                var right = ParseNoRelational();
-                var append = new Qualify("List", "append");
-                expr = new App(new App(append, expr), right);
-                return true;
-            }
-            // Handle infix '::' for list cons: x :: xs -> List.cons x xs
-            if (Kind == TokenKind.ColonColon)
-            {
-                Next();
-                var right = ParseNoRelational();
-                var cons = new Qualify("List", "cons");
-                expr = new App(new App(cons, expr), right);
-                return true;
-            }
-            return false;
-        }
+            static Expr Call(string module, string name, Expr a, Expr b) => new App(new App(new Qualify(module, name), a), b);
+            static Expr Base(string name, Expr a, Expr b) => Call("Base", name, a, b);
 
-        private bool TryParseArithmeticOperator(ref Expr expr)
-        {
-            if (Kind == TokenKind.Plus || Kind == TokenKind.Minus || Kind == TokenKind.Star ||
-                Kind == TokenKind.Slash || Kind == TokenKind.Caret ||
-                (Kind == TokenKind.Identifier && (Peek().Text == "div" || Peek().Text == "mod")))
+            switch (op.Kind)
             {
-                var isWordOp = Kind == TokenKind.Identifier;
-                TokenKind op = Kind;
-                string? word = null;
-                if (isWordOp)
-                {
-                    word = Expect(TokenKind.Identifier).Text;
-                }
-                else
-                {
-                    Next();
-                }
-                var right = ParseNoRelational();
-
-                if (op == TokenKind.Caret)
-                {
-                    // '^' maps to String.concat
-                    var qstr = new Qualify("String", "concat");
-                    expr = new App(new App(qstr, expr), right);
-                }
-                else
-                {
-                    string name = op switch
-                    {
-                        TokenKind.Plus => "add",
-                        TokenKind.Minus => "sub",
-                        TokenKind.Star => "mul",
-                        TokenKind.Slash => "div",
-                        _ => word switch
-                        {
-                            "div" => "idiv",
-                            "mod" => "mod",
-                            _ => throw new ParseException("unknown op")
-                        }
-                    };
-                    var q = new Qualify("Base", name);
-                    expr = new App(new App(q, expr), right);
-                }
-                return true;
+                case TokenKind.OrElse: return new IfThenElse(left, new BoolLit(true), right);
+                case TokenKind.AndThen: return new IfThenElse(left, right, new BoolLit(false));
+                case TokenKind.Equals:
+                case TokenKind.EqEq: return Base("eq", left, right);
+                case TokenKind.NotEqual:
+                case TokenKind.BangEq: return new App(new Qualify("Base", "not"), Base("eq", left, right));
+                case TokenKind.LessThan: return Base("lt", left, right);
+                case TokenKind.GreaterThan: return Base("lt", right, left);
+                case TokenKind.LessEqual: return Base("or", Base("lt", left, right), Base("eq", left, right));
+                case TokenKind.GreaterEqual: return Base("or", Base("lt", right, left), Base("eq", left, right));
+                case TokenKind.Pipe: return new App(right, left);
+                case TokenKind.At: return Call("List", "append", left, right);
+                case TokenKind.ColonColon: return Call("List", "cons", left, right);
+                case TokenKind.Caret: return Call("String", "concat", left, right);
+                case TokenKind.Plus: return Base("add", left, right);
+                case TokenKind.Minus: return Base("sub", left, right);
+                case TokenKind.Star: return Base("mul", left, right);
+                case TokenKind.Slash: return Base("div", left, right);
+                case TokenKind.Identifier: return Base(op.Text == "div" ? "idiv" : op.Text, left, right); // and, or, div, mod
+                default: throw new ParseException($"Unknown operator {op.Kind}");
             }
-            return false;
-        }
-
-        private bool TryParseRelationalOperator(ref Expr expr)
-        {
-            if (Kind == TokenKind.Equals || Kind == TokenKind.NotEqual || Kind == TokenKind.EqEq ||
-                Kind == TokenKind.BangEq || Kind == TokenKind.LessThan || Kind == TokenKind.GreaterThan ||
-                Kind == TokenKind.LessEqual || Kind == TokenKind.GreaterEqual)
-            {
-                var op = Kind; Next();
-                var right = ParseApp();
-
-                if (op == TokenKind.Equals || op == TokenKind.EqEq)
-                {
-                    var eq = new Qualify("Base", "eq");
-                    expr = new App(new App(eq, expr), right);
-                }
-                else if (op == TokenKind.NotEqual || op == TokenKind.BangEq)
-                {
-                    var eq = new Qualify("Base", "eq");
-                    var not = new Qualify("Base", "not");
-                    var eqApp = new App(new App(eq, expr), right);
-                    expr = new App(not, eqApp);
-                }
-                else if (op == TokenKind.LessThan)
-                {
-                    var lt = new Qualify("Base", "lt");
-                    expr = new App(new App(lt, expr), right);
-                }
-                else if (op == TokenKind.GreaterThan)
-                {
-                    var lt = new Qualify("Base", "lt");
-                    expr = new App(new App(lt, right), expr);
-                }
-                else if (op == TokenKind.LessEqual)
-                {
-                    var lt = new Qualify("Base", "lt");
-                    var eq = new Qualify("Base", "eq");
-                    var or = new Qualify("Base", "or");
-                    var ltApp = new App(new App(lt, expr), right);
-                    var eqApp = new App(new App(eq, expr), right);
-                    expr = new App(new App(or, ltApp), eqApp);
-                }
-                else if (op == TokenKind.GreaterEqual)
-                {
-                    var lt = new Qualify("Base", "lt");
-                    var eq = new Qualify("Base", "eq");
-                    var or = new Qualify("Base", "or");
-                    var ltApp = new App(new App(lt, right), expr);
-                    var eqApp = new App(new App(eq, expr), right);
-                    expr = new App(new App(or, ltApp), eqApp);
-                }
-                return true;
-            }
-            return false;
-        }
-
-        private bool TryParseBooleanOperator(ref Expr expr)
-        {
-            // Short-circuit boolean operators
-            if (Kind == TokenKind.AndThen)
-            {
-                Next();
-                var right = ParseApp();
-                expr = new IfThenElse(expr, right, new BoolLit(false));
-                return true;
-            }
-            if (Kind == TokenKind.OrElse)
-            {
-                Next();
-                var right = ParseApp();
-                expr = new IfThenElse(expr, new BoolLit(true), right);
-                return true;
-            }
-            // Non-short-circuit boolean word operators: and/or -> Base.and/Base.or
-            if (Kind == TokenKind.Identifier && (Peek().Text == "and" || Peek().Text == "or"))
-            {
-                var opWord = Expect(TokenKind.Identifier).Text;
-                var right = ParseApp();
-                var q = new Qualify("Base", opWord);
-                expr = new App(new App(q, expr), right);
-                return true;
-            }
-            return false;
-        }
-
-        private bool TryParsePipeOperator(ref Expr expr)
-        {
-            // Pipe operator: x |> f becomes f x
-            if (Kind == TokenKind.Pipe)
-            {
-                Next();
-                var right = ParseNoRelational();
-                expr = new App(right, expr);
-                return true;
-            }
-            return false;
-        }
-
-        private bool TryParseHandleOperator(ref Expr expr)
-        {
-            if (Kind == TokenKind.Handle)
-            {
-                Next();
-                var cases = ParseHandleCases();
-                expr = new Handle(expr, cases);
-                return true;
-            }
-            return false;
-        }
-
-        // Parse an expression like ParseApp, but stop before consuming relational/equality/short-circuit operators
-        private Expr ParseNoRelational()
-        {
-            var expr = ParseAtom();
-            while (true)
-            {
-                if (Kind == TokenKind.RParen || Kind == TokenKind.RBracket || Kind == TokenKind.EOF || Kind == TokenKind.In || Kind == TokenKind.Then || Kind == TokenKind.Else || Kind == TokenKind.RBrace || Kind == TokenKind.With || Kind == TokenKind.End || Kind == TokenKind.Bar)
-                {
-                    break;
-                }
-                if (Kind == TokenKind.Comma) break;
-                if (Kind == TokenKind.Let || Kind == TokenKind.Fun || Kind == TokenKind.If || Kind == TokenKind.Structure || Kind == TokenKind.Signature || Kind == TokenKind.Open || Kind == TokenKind.Type)
-                {
-                    break;
-                }
-                // Stop on pipe, relational/equality and short-circuit tokens to let outer caller handle precedence
-                if (Kind == TokenKind.Pipe || Kind == TokenKind.Equals || Kind == TokenKind.NotEqual || Kind == TokenKind.EqEq || Kind == TokenKind.BangEq || Kind == TokenKind.LessThan || Kind == TokenKind.GreaterThan || Kind == TokenKind.LessEqual || Kind == TokenKind.GreaterEqual || Kind == TokenKind.AndThen || Kind == TokenKind.OrElse)
-                {
-                    break;
-                }
-                if (Kind == TokenKind.At)
-                {
-                    Next();
-                    var right = ParseNoRelational();
-                    var append = new Qualify("List", "append");
-                    expr = new App(new App(append, expr), right);
-                    continue;
-                }
-                if (Kind == TokenKind.ColonColon)
-                {
-                    Next();
-                    var right = ParseNoRelational();
-                    var cons = new Qualify("List", "cons");
-                    expr = new App(new App(cons, expr), right);
-                    continue;
-                }
-                if (Kind == TokenKind.Plus || Kind == TokenKind.Minus || Kind == TokenKind.Star || Kind == TokenKind.Slash || Kind == TokenKind.Caret
-                    || (Kind == TokenKind.Identifier && (Peek().Text == "div" || Peek().Text == "mod")))
-                {
-                    var isWordOp = Kind == TokenKind.Identifier;
-                    TokenKind op = Kind;
-                    string? word = null;
-                    if (isWordOp)
-                    {
-                        word = Expect(TokenKind.Identifier).Text;
-                    }
-                    else
-                    {
-                        Next();
-                    }
-                    var right = ParseNoRelational();
-                    if (op == TokenKind.Caret)
-                    {
-                        var qstr = new Qualify("String", "concat");
-                        expr = new App(new App(qstr, expr), right);
-                    }
-                    else
-                    {
-                        string name = op switch
-                        {
-                            TokenKind.Plus => "add",
-                            TokenKind.Minus => "sub",
-                            TokenKind.Star => "mul",
-                            TokenKind.Slash => "div",
-                            _ => word switch
-                            {
-                                "div" => "idiv",
-                                "mod" => "mod",
-                                _ => throw new ParseException("unknown op")
-                            }
-                        };
-                        var q = new Qualify("Base", name);
-                        expr = new App(new App(q, expr), right);
-                    }
-                    continue;
-                }
-                var arg = ParseAtom();
-                expr = new App(expr, arg);
-            }
-            return expr;
         }
 
         private Expr ParseAtom()
@@ -654,6 +489,16 @@ namespace AttoML.Core.Parsing
                         return new Qualify(id, member);
                     }
                     return new Var(id);
+                case TokenKind.Minus:
+                    // Negative literal. Binary minus never gets here: it follows an operand.
+                    Next();
+                    return Kind switch
+                    {
+                        TokenKind.IntLiteral => new IntLit(int.Parse("-" + Next().Text, CultureInfo.InvariantCulture)),
+                        TokenKind.FloatLiteral => new FloatLit(double.Parse("-" + Next().Text, CultureInfo.InvariantCulture)),
+                        TokenKind.IntInfLiteral => new IntInfLit(BigInteger.Parse("-" + Next().Text, CultureInfo.InvariantCulture)),
+                        _ => throw new ParseException($"Expected a number after unary '-', got {Kind}")
+                    };
                 case TokenKind.LParen:
                     return ParseParenOrTuple();
                 case TokenKind.LBracket:
@@ -1104,12 +949,7 @@ namespace AttoML.Core.Parsing
             // Parse arrow types with right associativity: a -> b -> c == a -> (b -> c)
             // '*' forms product types; we treat sequences like A * B * C as tuples (A, B, C)
             var left = ParseTypeProduct();
-            while (Match(TokenKind.Arrow))
-            {
-                var right = ParseTypeProduct();
-                left = new TypeArrow(left, right);
-            }
-            return left;
+            return Match(TokenKind.Arrow) ? new TypeArrow(left, ParseTypeExpr()) : left;
         }
 
         private TypeExpr ParseTypeProduct()
@@ -1127,6 +967,7 @@ namespace AttoML.Core.Parsing
         private TypeExpr ParseTypeAtom()
         {
             TypeExpr baseType;
+            List<TypeExpr>? args = null; // from "(t1, t2)", which is a tuple unless a type constructor follows
             if (Match(TokenKind.LParen))
             {
                 var items = new List<TypeExpr>();
@@ -1134,13 +975,17 @@ namespace AttoML.Core.Parsing
                 while (Match(TokenKind.Comma)) items.Add(ParseTypeExpr());
                 Expect(TokenKind.RParen);
                 if (items.Count == 1) baseType = items[0];
-                else baseType = new TypeTuple(items);
+                else
+                {
+                    baseType = new TypeTuple(items);
+                    args = items;
+                }
             }
             else if (Match(TokenKind.Quote))
             {
-                // Type variable: 'a, 'b, etc.
-                var id = Expect(TokenKind.Identifier).Text;
-                baseType = new TypeVar(id);
+                // Type variable: 'a, or ''a for types that support equality
+                var prefix = Match(TokenKind.Quote) ? "'" : "";
+                baseType = new TypeVar(prefix + Expect(TokenKind.Identifier).Text);
             }
             else
             {
@@ -1179,7 +1024,8 @@ namespace AttoML.Core.Parsing
                     break;
                 }
                 Next(); // consume the type constructor
-                baseType = new TypeApp(baseType, ctorName);
+                baseType = new TypeApp(args ?? new List<TypeExpr> { baseType }, ctorName);
+                args = null;
             }
 
             return baseType;

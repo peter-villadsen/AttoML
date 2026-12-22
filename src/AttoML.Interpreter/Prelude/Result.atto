@@ -1,6 +1,6 @@
 (* Result Module - Error handling with Ok/Error variants *)
 
-datatype Result = Ok of int | Error of int
+datatype ('a, 'b) result = Ok of 'a | Error of 'b
 
 structure Result = {
     (* Check if result is Ok *)

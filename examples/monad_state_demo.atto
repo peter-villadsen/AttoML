@@ -78,7 +78,7 @@ let _ = TextIO.print (" (total: " ^ String.ofInt total ^ ")\n") in
 
 (* Example 6: Stateful accumulation *)
 let _ = TextIO.print "\n6. Accumulating with State:\n" in
-let addToState n =
+let addToState = fun n ->
     State.bind State.get (fun total ->
         State.bind (State.put (total + n)) (fun _ ->
             State.pure total

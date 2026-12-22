@@ -43,12 +43,24 @@ Practical example combining both modules:
 dotnet run --project src/AttoML.Interpreter examples/api_to_file.atto
 ```
 
+## Language and Library Examples
+
+| File | Shows |
+|---|---|
+| `structure_fun_syntax_demo.atto`, `comprehensive_fun_syntax_demo.atto` | `fun` and `val` in structures |
+| `pipe_examples.atto` | The pipe operator |
+| `monad_parser_demo.atto`, `monad_state_demo.atto`, `monad_writer_demo.atto` | The `Parser`, `State` and `Writer` modules |
+| `symcalc_demo.atto` | Symbolic differentiation |
+| `egraph_latex_demo.atto` | Equality saturation for LaTeX output |
+
+The test suite runs every example except `api_to_file.atto`, which needs internet access.
+
 ## Output Files
 
 These examples will create temporary files:
 - `api_response.json` - JSON response from API
 - `api_log.txt` - Log entries
-- `demo_output.txt` - Test file output
+- `test_output.txt` - Test file output
 
 These files are ignored by git (see `.gitignore`).
 

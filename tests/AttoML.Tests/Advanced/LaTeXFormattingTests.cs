@@ -137,5 +137,15 @@ namespace AttoML.Tests.Advanced
             Assert.Contains("Original:", strVal.Value);
             Assert.Contains("Optimized:", strVal.Value);
         }
+
+        [Fact]
+        public void Optimize_HandlesClassesThatContainThemselves()
+        {
+            // x * 1 = x puts x's class inside itself
+            var (_, ev, decls, mods, expr, _) = CompileAndInitializeFull(LoadPrelude() + @"
+                LaTeX.toLatex (LaTeXRewrite.optimizeForLatex (SymCalc.parse ""x * 1"", 5))");
+            ev.ApplyOpen(decls);
+            Assert.Equal("x", Assert.IsType<StringVal>(ev.Eval(expr!, ev.GlobalEnv)).Value);
+        }
     }
 }

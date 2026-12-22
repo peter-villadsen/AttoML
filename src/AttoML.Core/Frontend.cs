@@ -11,6 +11,13 @@ namespace AttoML.Core
     {
         public TypeEnv BaseTypeEnv { get; } = new TypeEnv();
 
+        // Signatures declared so far, so that later inputs can use them
+        private readonly System.Collections.Generic.Dictionary<string, SignatureInfo> _signatures = new();
+
+        // The constructors of the datatypes declared so far, with their types
+        private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(string Name, Scheme Scheme)>> _datatypes = new();
+        private int _replacedTypes;
+
         public Frontend()
         {
             // Preload base types for builtins (qualified names)
@@ -24,21 +31,21 @@ namespace AttoML.Core
 
             Types.Type Fun2(Types.Type a, Types.Type b, Types.Type c) => new Types.TFun(a, new Types.TFun(b, c));
             Types.Type Fun3(Types.Type a, Types.Type b, Types.Type c, Types.Type d) => new Types.TFun(a, new Types.TFun(b, new Types.TFun(c, d)));
-            // Base (polymorphic numeric ops; runtime enforces int/float)
-            var n1 = new Types.TVar();
+            // Base (numeric operators work on int, float and intinf)
+            var n1 = new Types.TVar(Types.TypeKind.Numeric);
             BaseTypeEnv.Add("Base.add", new Types.Scheme(new[] { n1 }, Fun2(n1, n1, n1)));
-            var n2 = new Types.TVar();
+            var n2 = new Types.TVar(Types.TypeKind.Numeric);
             BaseTypeEnv.Add("Base.sub", new Types.Scheme(new[] { n2 }, Fun2(n2, n2, n2)));
-            var n3 = new Types.TVar();
+            var n3 = new Types.TVar(Types.TypeKind.Numeric);
             BaseTypeEnv.Add("Base.mul", new Types.Scheme(new[] { n3 }, Fun2(n3, n3, n3)));
-            var n4 = new Types.TVar();
+            var n4 = new Types.TVar(Types.TypeKind.Numeric);
             BaseTypeEnv.Add("Base.div", new Types.Scheme(new[] { n4 }, Fun2(n4, n4, n4)));
             // Integer division and modulus (monomorphic int)
             BaseTypeEnv.Add("Base.idiv", new Types.Scheme(System.Array.Empty<Types.TVar>(), Fun2(intT, intT, intT)));
             BaseTypeEnv.Add("Base.mod", new Types.Scheme(System.Array.Empty<Types.TVar>(), Fun2(intT, intT, intT)));
-            var eqa = new Types.TVar();
+            var eqa = new Types.TVar(Types.TypeKind.Equality);
             BaseTypeEnv.Add("Base.eq",  new Types.Scheme(new[] { eqa }, Fun2(eqa, eqa, boolT)));
-            var lta = new Types.TVar();
+            var lta = new Types.TVar(Types.TypeKind.Numeric);
             BaseTypeEnv.Add("Base.lt",  new Types.Scheme(new[] { lta }, Fun2(lta, lta, boolT)));
             BaseTypeEnv.Add("Base.and", new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(boolT, boolT, boolT)));
             BaseTypeEnv.Add("Base.or",  new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(boolT, boolT, boolT)));
@@ -202,8 +209,8 @@ namespace AttoML.Core
 
             // TextIOImplementation module (low-level, internal)
             // Stream types are opaque (represented as special values at runtime)
-            var instreamT = new Types.TConst("instream");
-            var outstreamT = new Types.TConst("outstream");
+            var instreamT = Types.TConst.InStream;
+            var outstreamT = Types.TConst.OutStream;
             BaseTypeEnv.Add("TextIOImplementation.stdIn", new Types.Scheme(Array.Empty<Types.TVar>(), instreamT));
             BaseTypeEnv.Add("TextIOImplementation.stdOut", new Types.Scheme(Array.Empty<Types.TVar>(), outstreamT));
             BaseTypeEnv.Add("TextIOImplementation.stdErr", new Types.Scheme(Array.Empty<Types.TVar>(), outstreamT));
@@ -243,6 +250,8 @@ namespace AttoML.Core
             BaseTypeEnv.Add("Div", new Types.Scheme(Array.Empty<Types.TVar>(), exnT));
             BaseTypeEnv.Add("Domain", new Types.Scheme(Array.Empty<Types.TVar>(), exnT));
 
+            BaseTypeEnv.Add("not", new Types.Scheme(Array.Empty<Types.TVar>(), new Types.TFun(boolT, boolT)));
+
             // Unqualified list functions available as well
             var a2 = new Types.TVar();
             var b2 = new Types.TVar();
@@ -269,68 +278,142 @@ namespace AttoML.Core
             var (decls, expr) = parser.ParseCompilationUnit();
             var ti = new TypeInference();
             var modules = new ModuleSystem();
+            foreach (var sig in _signatures.Values) modules.Signatures[sig.Name] = sig;
             modules.LoadDecls(decls);
-            // Persist ADT constructors into the base type environment for subsequent compilations (REPL inputs)
-            foreach (var adt in modules.Adts.Values)
-            {
-                foreach (var (ctor, payload) in adt.Ctors)
-                {
-                    Types.Type ctorType = payload == null ? new Types.TAdt(adt.TypeName) : new Types.TFun(payload, new Types.TAdt(adt.TypeName));
-                    // Unqualified constructor
-                    BaseTypeEnv.Add(ctor, new Types.Scheme(Array.Empty<Types.TVar>(), ctorType));
-                    // Also add qualified by type name to allow disambiguation (e.g., Expr.Div)
-                    BaseTypeEnv.Add($"{adt.TypeName}.{ctor}", new Types.Scheme(Array.Empty<Types.TVar>(), ctorType));
-                }
-            }
-            // Persist exception constructors (exn) into base env
-            foreach (var kv in modules.Exceptions)
-            {
-                var name = kv.Key;
-                var payload = kv.Value;
-                var exnT2 = Types.TConst.Exn;
-                Types.Type ctorType = payload == null ? exnT2 : new Types.TFun(payload, exnT2);
-                BaseTypeEnv.Add(name, new Types.Scheme(Array.Empty<Types.TVar>(), ctorType));
-            }
-            var tenv = modules.InjectStructuresInto(BaseTypeEnv, ti, decls);
+            CheckExceptionRedefinitions(modules);
+            var renames = FindReplacedTypes(modules);
+            var visible = BaseTypeEnv.Clone();
+            RenameTypes(visible, renames);
+            var tenv = modules.InjectStructuresInto(visible, ti, decls);
 
             Types.Type? et = null;
             if (expr != null)
             {
+                // The expression can refer to the declarations before it
+                InferValDecls(ti, tenv, decls);
                 var (subst, t) = ti.Infer(tenv, expr);
                 et = subst.Apply(t);
             }
+            Persist(modules, tenv, renames);
             return (decls, modules, expr, et);
         }
 
-        // Infer types for top-level val declarations and persist them in the frontend's base type environment
-        public System.Collections.Generic.List<(string Name, Types.Type Type)> InferTopVals(ModuleSystem modules, System.Collections.Generic.List<Parsing.ModuleDecl> decls)
+        // Makes the declarations of a successful compilation available to later ones (REPL inputs)
+        private void Persist(ModuleSystem modules, TypeEnv tenv, System.Collections.Generic.Dictionary<string, string> renames)
         {
-            var ti = new TypeInference();
-            var tenv = modules.InjectStructuresInto(BaseTypeEnv, ti, decls);
-            var results = new System.Collections.Generic.List<(string, Types.Type)>();
-            foreach (var d in decls)
+            RenameTypes(BaseTypeEnv, renames);
+            foreach (var name in _datatypes.Keys.ToList())
             {
-                if (d is Parsing.ValDecl vd)
+                _datatypes[name] = _datatypes[name].Select(c => (c.Name, Rename(c.Scheme, renames))).ToList();
+            }
+            foreach (var adt in modules.Adts.Values)
+            {
+                _datatypes[adt.TypeName] = modules.ConstructorSchemes(adt).ToList();
+                BaseTypeEnv.SetEquality(adt.TypeName, tenv.HasEquality(adt.TypeName));
+            }
+            foreach (var sig in modules.Signatures.Values)
+            {
+                // A signature from an earlier input keeps referring to the types of that time
+                var renamed = _signatures.TryGetValue(sig.Name, out var old) && ReferenceEquals(old, sig)
+                    ? new SignatureInfo(sig.Name, sig.Members.ToDictionary(m => m.Key, m => m.Value == null ? null : Rename(m.Value, renames)))
+                    : sig;
+                _signatures[sig.Name] = renamed;
+            }
+            foreach (var (name, scheme) in modules.ConstructorSchemes()) BaseTypeEnv.Add(name, scheme);
+            foreach (var s in modules.Structures.Values)
+            {
+                foreach (var (member, _, _) in s.OrderedBindings)
                 {
-                    var (subst, t) = ti.Infer(tenv, vd.Expr);
-                    var ty = subst.Apply(t);
-                    if (vd.TypeAnn != null)
-                    {
-                        var annTy = Modules.ModuleSystem.TypeFromTypeExpr(vd.TypeAnn);
-                        // Assert annotated type matches inferred
-                        ti.AssertUnify(ty, annTy);
-                        ty = annTy;
-                    }
-                    // Add to both current env and persistent base env for future lines
-                    tenv.Add(vd.Name, new Types.Scheme(System.Array.Empty<Types.TVar>(), ty));
-                    BaseTypeEnv.Add(vd.Name, new Types.Scheme(System.Array.Empty<Types.TVar>(), ty));
-                    results.Add((vd.Name, ty));
+                    var name = $"{s.Name}.{member}";
+                    if (tenv.TryGet(name, out var scheme)) BaseTypeEnv.Add(name, scheme);
                 }
             }
-            if (results.Count > 0)
+        }
+
+        // Values of a datatype that a later input declares differently must not pass for values of the
+        // new type. So the old type gets another name: t becomes t/1, which cannot be written in a program.
+        private System.Collections.Generic.Dictionary<string, string> FindReplacedTypes(ModuleSystem modules)
+        {
+            var renames = new System.Collections.Generic.Dictionary<string, string>();
+            bool changed;
+            do
             {
-                var lastTy = results[^1].Item2;
-                BaseTypeEnv.Add("it", new Types.Scheme(System.Array.Empty<Types.TVar>(), lastTy));
+                changed = false;
+                foreach (var adt in modules.Adts.Values)
+                {
+                    if (renames.ContainsKey(adt.TypeName) || !_datatypes.TryGetValue(adt.TypeName, out var old)) continue;
+                    // Compared after renaming: a type also changes if one that it refers to does
+                    var before = old.Select(c => (c.Name, Rename(c.Scheme, renames).ToString()));
+                    var after = modules.ConstructorSchemes(adt).Select(c => (c.Name, c.Scheme.ToString()));
+                    if (before.SequenceEqual(after)) continue;
+                    renames[adt.TypeName] = $"{adt.TypeName}/{++_replacedTypes}";
+                    changed = true;
+                }
+            } while (changed);
+            return renames;
+        }
+
+        // All exceptions share the type exn, so an old one could not be told apart from a new one with the same name
+        private void CheckExceptionRedefinitions(ModuleSystem modules)
+        {
+            foreach (var (name, payload) in modules.Exceptions)
+            {
+                if (!BaseTypeEnv.TryGet(name, out var old)) continue;
+                var wasException = old.Type == Types.TConst.Exn || old.Type is Types.TFun f && f.To == Types.TConst.Exn;
+                var declared = payload == null ? Types.TConst.Exn : (Types.Type)new Types.TFun(payload, Types.TConst.Exn);
+                if (wasException && TypePrinter.Print(old.Type) != TypePrinter.Print(declared))
+                    throw new TypeException($"Exception {name} is already declared with type {TypePrinter.Print(old.Type)}, and cannot be redeclared with type {TypePrinter.Print(declared)}");
+            }
+        }
+
+        private static void RenameTypes(TypeEnv env, System.Collections.Generic.Dictionary<string, string> renames)
+        {
+            if (renames.Count == 0) return;
+            foreach (var name in env.Names.ToList())
+            {
+                if (env.TryGet(name, out var scheme)) env.Add(name, Rename(scheme, renames));
+            }
+            foreach (var (name, newName) in renames) env.SetEquality(newName, env.HasEquality(name));
+        }
+
+        private static Scheme Rename(Scheme scheme, System.Collections.Generic.Dictionary<string, string> renames)
+        {
+            if (renames.Count == 0) return scheme;
+            Types.Type Visit(Types.Type t) => t.MapChildren(Visit) switch
+            {
+                Types.TAdt a when renames.TryGetValue(a.Name, out var name) => new Types.TAdt(name, a.TypeArgs),
+                var other => other
+            };
+            return new Scheme(scheme.Quantified, Visit(scheme.Type));
+        }
+
+        /// <summary>
+        /// Infers top-level val declarations and expressions (named "it"), and makes them available
+        /// to later compilations. The declarations must have been compiled already.
+        /// </summary>
+        public System.Collections.Generic.List<(string Name, Types.Type Type)> InferTopVals(ModuleSystem modules, System.Collections.Generic.List<Parsing.ModuleDecl> decls)
+        {
+            var tenv = BaseTypeEnv.Clone();
+            ModuleSystem.ApplyOpens(tenv, decls);
+            var results = InferValDecls(new TypeInference(), tenv, decls);
+            foreach (var (name, scheme) in results) BaseTypeEnv.Add(name, scheme);
+            if (results.Count > 0) BaseTypeEnv.Add("it", results[^1].Scheme);
+            return results.Select(r => (r.Name, r.Scheme.Type)).ToList();
+        }
+
+        // Infers val declarations and expressions in order, adding each to the environment for the ones that follow
+        private static System.Collections.Generic.List<(string Name, Scheme Scheme)> InferValDecls(TypeInference ti, TypeEnv tenv, System.Collections.Generic.List<Parsing.ModuleDecl> decls)
+        {
+            var results = new System.Collections.Generic.List<(string, Scheme)>();
+            foreach (var d in decls)
+            {
+                (string Name, Expr Expr, TypeExpr? TypeAnn) binding;
+                if (d is ValDecl vd) binding = (vd.Name, vd.Expr, vd.TypeAnn);
+                else if (d is ExprDecl ed) binding = ("it", ed.Expr, null);
+                else continue;
+                var scheme = ti.InferBindings(tenv, new[] { binding }, recursive: false)[0];
+                tenv.Add(binding.Name, scheme);
+                results.Add((binding.Name, scheme));
             }
             return results;
         }

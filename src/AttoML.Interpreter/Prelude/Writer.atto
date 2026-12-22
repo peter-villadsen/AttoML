@@ -64,13 +64,14 @@ structure Writer = {
 
     (* Sequence a list of writer computations *)
     fun sequence ws =
-        match ws with [] -> pure [] end
+        match ws with [] -> pure []
           | w :: rest ->
               bind w (fun x ->
                   bind (sequence rest) (fun xs ->
                       pure (x :: xs)
                   )
-              ),
+              )
+        end,
 
     (* Map a writer function over a list *)
     fun mapM f xs =

@@ -11,8 +11,8 @@ namespace AttoML.Core.Modules
     public sealed class SignatureInfo
     {
         public string Name { get; }
-        public IReadOnlyDictionary<string, TypeT?> Members { get; }
-        public SignatureInfo(string name, IReadOnlyDictionary<string, TypeT?> members){ Name=name; Members=members; }
+        public IReadOnlyDictionary<string, Scheme?> Members { get; }
+        public SignatureInfo(string name, IReadOnlyDictionary<string, Scheme?> members){ Name=name; Members=members; }
     }
 
     public sealed class StructureInfo
@@ -46,10 +46,10 @@ namespace AttoML.Core.Modules
                 switch (d)
                 {
                     case SignatureDecl sd:
-                        var mem = new Dictionary<string, TypeT?>();
+                        var mem = new Dictionary<string, Scheme?>();
                         foreach (var v in sd.Vals)
                         {
-                            mem[v.Name] = v.Type == null ? null : TypeFromTypeExpr(v.Type);
+                            mem[v.Name] = v.Type == null ? null : SchemeFromTypeExpr(v.Type);
                         }
                         Signatures[sd.Name] = new SignatureInfo(sd.Name, mem);
                         break;
@@ -93,207 +93,138 @@ namespace AttoML.Core.Modules
             }
         }
 
-        public TypeEnv InjectStructuresInto(TypeEnv env, TypeInference ti, System.Collections.Generic.IEnumerable<Parsing.ModuleDecl>? declsForOpen = null)
+        /// <summary>
+        /// Infers the types of all declarations in this compilation, and returns the environment
+        /// extended with them and with the members of opened modules.
+        /// </summary>
+        public TypeEnv InjectStructuresInto(TypeEnv env, TypeInference ti, IEnumerable<ModuleDecl>? declsForOpen = null)
         {
             var e = env.Clone();
-            // Collect structures requested to be opened
-            var opened = new HashSet<string>();
-            if (declsForOpen != null)
-            {
-                foreach (var d in declsForOpen)
-                {
-                    if (d is Parsing.OpenDecl od)
-                    {
-                        opened.Add(od.Name);
-                    }
-                }
-            }
-
-            // CRITICAL FIX: Inject ADT constructors BEFORE processing structures
-            // so that structure bindings can reference constructors like Some/None
-            foreach (var adt in Adts.Values)
-            {
-                // Build parametric ADT type: option<'a>, either<'a,'b>, etc.
-                var adtType = new TAdt(adt.TypeName, adt.TypeParams);
-
-                foreach (var (ctor, payload) in adt.Ctors)
-                {
-                    // Constructor type: payload -> ADT or just ADT
-                    TypeT ctorType = payload == null ? adtType : new TFun(payload, adtType);
-
-                    // Quantify over type parameters to make polymorphic
-                    // e.g., SOME : forall 'a. 'a -> 'a option
-                    //       None : forall 'a. 'a option
-                    var scheme = new Scheme(adt.TypeParams, ctorType);
-
-                    e.Add(ctor, scheme);
-                }
-            }
-
-            // Now process structures with ADT constructors available
-            foreach (var s in Structures.Values)
-            {
-                // Check signature if present
-                if (s.SigName != null && Signatures.TryGetValue(s.SigName, out var sig))
-                {
-                    foreach (var kv in sig.Members)
-                    {
-                        if (!s.BindingsByName.ContainsKey(kv.Key))
-                            throw new ModuleException($"Structure {s.Name} missing member {kv.Key} required by signature {sig.Name}");
-                    }
-                }
-                // Intra-structure environment allowing previously bound names to be referenced unqualified
-                var eLocal = e.Clone();
-                // Predeclare stubs for all names to permit forward references and mutual recursion
-                // If a type annotation exists, use it for the stub to guide inference across bindings.
-                foreach (var (bn, _, bann) in s.OrderedBindings)
-                {
-                    TypeT stubTy;
-                    if (bann != null)
-                    {
-                        stubTy = TypeFromTypeExpr(bann);
-                    }
-                    else
-                    {
-                        stubTy = new TVar();
-                    }
-                    var stubScheme = new Scheme(Array.Empty<TVar>(), stubTy);
-                    eLocal.Add(bn, stubScheme);
-                }
-                // Second pass: infer each binding with stubs available
-                foreach (var (bn, bexpr, bann) in s.OrderedBindings)
-                {
-                    // Don't convert to LetRec - the stubbing mechanism already enables mutual recursion!
-                    // Converting to LetRec shadows the stub with a fresh var, breaking mutual recursion.
-
-                    // If there's an annotation and it's a Fun, we need special handling:
-                    // Manually infer with parameter type from annotation to avoid Fun case creating fresh vars
-                    if (bann != null && bexpr is AttoML.Core.Parsing.Fun f)
-                    {
-                        var annTy = TypeFromTypeExpr(bann);
-                        // Update stub with annotation so recursive calls work correctly
-                        eLocal.Add(bn, new Scheme(Array.Empty<TVar>(), annTy));
-
-                        // Extract parameter type from annotation
-                        if (annTy is TFun tf)
-                        {
-                            // DEBUG: Print annotation structure
-                            if (tf.From is TTuple tt)
-                            {
-                                for (int i = 0; i < tt.Items.Count; i++)
-                                {
-                                }
-                            }
-
-                            // Infer the function body directly, bypassing the Fun case in TypeInference
-                            // This ensures the parameter gets the annotated type, not a fresh var
-                            var envWithParam = eLocal.Clone();
-                            // Add parameter with the type from annotation - this is key!
-                            envWithParam.Add(f.Param, new Scheme(Array.Empty<TVar>(), tf.From));
-
-                            Types.Subst substFun;
-                            TypeT bodyTy;
-                            try
-                            {
-                                foreach (var name in envWithParam.Names)
-                                {
-                                    if (envWithParam.TryGet(name, out var schemeDebug))
-                                    {
-                                    }
-                                }
-
-                                // Infer the function body with parameter type constrained
-                                (substFun, bodyTy) = ti.Infer(envWithParam, f.Body);
-
-                            }
-                            catch (Exception ex)
-                            {
-                                throw new ModuleException($"Error inferring binding {s.Name}.{bn}: {ex.Message}");
-                            }
-
-                            // Verify body type matches annotation's return type
-                            try
-                            {
-                                ti.AssertUnify(substFun.Apply(bodyTy), substFun.Apply(tf.To));
-                            }
-                            catch (Exception ex)
-                            {
-                                throw new ModuleException($"Function body type {substFun.Apply(bodyTy)} doesn't match annotated return type {tf.To}: {ex.Message}");
-                            }
-
-                            // Use the annotation as the final type
-                            var tyFun = annTy;
-                            var schemeFun = new Scheme(Array.Empty<TVar>(), tyFun);
-                            e.Add($"{s.Name}.{bn}", schemeFun);
-                            eLocal.Add(bn, schemeFun);
-                            if (opened.Contains(s.Name))
-                            {
-                                e.Add(bn, schemeFun);
-                            }
-                            continue;  // Skip normal inference path
-                        }
-                    }
-
-                    AttoML.Core.Parsing.Expr inferExpr = bexpr;
-                    Types.Subst subst;
-                    TypeT t;
-                    try
-                    {
-                        (subst, t) = ti.Infer(eLocal, inferExpr);
-                    }
-                    catch (Exception ex)
-                    {
-                        throw new ModuleException($"Error inferring binding {s.Name}.{bn}: {ex.Message}");
-                    }
-                    var ty = subst.Apply(t);
-                    if (bann != null)
-                    {
-                        var annTy = TypeFromTypeExpr(bann);
-                        // enforce annotation
-                        var sBind = tiUnifyHelper(ti, ty, annTy);
-                        ty = annTy;
-                    }
-                    var scheme = new Scheme(Array.Empty<TVar>(), ty);
-                    // Qualified injection for external use
-                    e.Add($"{s.Name}.{bn}", scheme);
-                    // Unqualified for subsequent bindings inside the same structure
-                    eLocal.Add(bn, scheme);
-                    // If structure is opened, also inject unqualified into global env
-                    if (opened.Contains(s.Name))
-                    {
-                        e.Add(bn, scheme);
-                    }
-                }
-            }
-            // Inject Exception constructors (result type exn)
-            foreach (var kv in Exceptions)
-            {
-                var name = kv.Key;
-                var payload = kv.Value;
-                TypeT ctorType = payload == null ? TConst.Exn : new TFun(payload, TConst.Exn);
-                var scheme = new Scheme(Array.Empty<TVar>(), ctorType);
-                e.Add(name, scheme);
-            }
-            // Handle 'open' for modules that are not defined as structures by injecting unqualified aliases
-            foreach (var modName in opened)
-            {
-                if (!Structures.ContainsKey(modName))
-                {
-                    var prefix = modName + ".";
-                    foreach (var qn in e.Names.ToList())
-                    {
-                        if (qn.StartsWith(prefix, StringComparison.Ordinal))
-                        {
-                            var member = qn.Substring(prefix.Length);
-                            if (e.TryGet(qn, out var sch))
-                            {
-                                e.Add(member, sch);
-                            }
-                        }
-                    }
-                }
-            }
+            // Constructors first, so that structures can use them
+            foreach (var (name, scheme) in ConstructorSchemes()) e.Add(name, scheme);
+            FindEqualityTypes(e);
+            foreach (var s in Structures.Values) InferStructure(s, e, ti);
+            // Structures are evaluated before anything is opened, so opening comes last here too
+            if (declsForOpen != null) ApplyOpens(e, declsForOpen);
             return e;
+        }
+
+        /// <summary>The types of ADT constructors, both as Ctor and Type.Ctor, and of exception constructors.</summary>
+        public IEnumerable<(string Name, Scheme Scheme)> ConstructorSchemes()
+        {
+            foreach (var c in Adts.Values.SelectMany(ConstructorSchemes)) yield return c;
+            foreach (var (name, payload) in Exceptions)
+            {
+                yield return (name, Scheme.Mono(payload == null ? TConst.Exn : new TFun(payload, TConst.Exn)));
+            }
+        }
+
+        /// <summary>The types of the constructors of one ADT.</summary>
+        public IEnumerable<(string Name, Scheme Scheme)> ConstructorSchemes((string TypeName, List<TVar> TypeParams, List<(string Ctor, TypeT? Payload)> Ctors) adt)
+        {
+            var adtType = new TAdt(adt.TypeName, adt.TypeParams);
+            foreach (var (ctor, payload) in adt.Ctors)
+            {
+                // Some : forall 'a. 'a -> 'a option, None : forall 'a. 'a option
+                var scheme = new Scheme(adt.TypeParams, payload == null ? adtType : new TFun(payload, adtType));
+                yield return (ctor, scheme);
+                yield return ($"{adt.TypeName}.{ctor}", scheme);
+            }
+        }
+
+        // A datatype supports '=' unless a constructor can hold something that does not. Type
+        // parameters are checked where the type is used: 'int box' can support it when 'exn box' does not.
+        private void FindEqualityTypes(TypeEnv env)
+        {
+            bool Supports(TypeT type) => type switch
+            {
+                TFun => false,
+                TConst c => c.Name != TConst.Exn.Name && c.Name != TConst.InStream.Name && c.Name != TConst.OutStream.Name,
+                TAdt a => env.HasEquality(a.Name) && a.TypeArgs.All(Supports),
+                TTuple t => t.Items.All(Supports),
+                TList l => Supports(l.Elem),
+                TSet s => Supports(s.Elem),
+                TMap m => Supports(m.Key) && Supports(m.Value),
+                TRecord r => r.Fields.Values.All(Supports),
+                _ => true
+            };
+
+            // Datatypes can refer to each other, so start optimistically and repeat until nothing changes
+            foreach (var adt in Adts.Values) env.SetEquality(adt.TypeName, true);
+            bool changed;
+            do
+            {
+                changed = false;
+                foreach (var adt in Adts.Values)
+                {
+                    if (!env.HasEquality(adt.TypeName) || adt.Ctors.All(c => c.Payload == null || Supports(c.Payload))) continue;
+                    env.SetEquality(adt.TypeName, false);
+                    changed = true;
+                }
+            } while (changed);
+        }
+
+        /// <summary>Adds the members of opened modules under their unqualified names.</summary>
+        public static void ApplyOpens(TypeEnv env, IEnumerable<ModuleDecl> decls)
+        {
+            foreach (var open in decls.OfType<OpenDecl>())
+            {
+                var prefix = open.Name + ".";
+                foreach (var qualified in env.Names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                {
+                    if (env.TryGet(qualified, out var scheme)) env.Add(qualified.Substring(prefix.Length), scheme);
+                }
+            }
+        }
+
+        private void InferStructure(StructureInfo s, TypeEnv env, TypeInference ti)
+        {
+            // Members see each other unqualified. Each group of mutually recursive members is
+            // inferred together, after the groups it depends on, so that it sees their full types.
+            var local = env.Clone();
+            foreach (var group in BindingGroups.Order(s.OrderedBindings))
+            {
+                var schemes = ti.InferBindings(local, group, recursive: true, owner: s.Name);
+                for (int i = 0; i < group.Count; i++)
+                {
+                    local.Add(group[i].Name, schemes[i]);
+                    env.Add($"{s.Name}.{group[i].Name}", schemes[i]);
+                }
+            }
+
+            if (s.SigName == null) return;
+            if (!Signatures.TryGetValue(s.SigName, out var sig))
+                throw new ModuleException($"Structure {s.Name}: unknown signature {s.SigName}");
+            foreach (var (name, required) in sig.Members)
+            {
+                if (!local.TryGet(name, out var actual) || !s.BindingsByName.ContainsKey(name))
+                    throw new ModuleException($"Structure {s.Name} missing member {name} required by signature {sig.Name}");
+                if (required == null) continue;
+                if (!ti.IsInstance(actual, required, local))
+                    throw new ModuleException($"Structure {s.Name}: member {name} has type {TypePrinter.Print(actual.Type)}, but signature {sig.Name} requires {TypePrinter.Print(required.Type)}");
+                env.Add($"{s.Name}.{name}", required);
+            }
+        }
+
+        /// <summary>
+        /// The type written in an annotation. Its type variables are universally quantified:
+        /// 'a -> 'a promises to work for every 'a.
+        /// </summary>
+        public static Scheme SchemeFromTypeExpr(TypeExpr te)
+        {
+            var vars = new Dictionary<string, TVar>();
+            void Collect(TypeExpr t)
+            {
+                switch (t)
+                {
+                    case TypeVar v: vars.TryAdd(v.Name, new TVar(v.Name.StartsWith('\'') ? TypeKind.Equality : TypeKind.Any)); break;
+                    case TypeArrow a: Collect(a.From); Collect(a.To); break;
+                    case TypeTuple tt: tt.Items.ForEach(Collect); break;
+                    case TypeApp app: app.Args.ForEach(Collect); break;
+                }
+            }
+            Collect(te);
+            return new Scheme(vars.Values.ToList(), TypeFromTypeExpr(te, vars));
         }
 
         public static TypeT TypeFromTypeExpr(TypeExpr te, Dictionary<string, TVar>? typeParamMap = null)
@@ -309,6 +240,8 @@ namespace AttoML.Core.Modules
                     "intinf" => TConst.IntInf,
                     "unit" => TConst.Unit,
                     "exn" => TConst.Exn,
+                    "instream" => TConst.InStream,
+                    "outstream" => TConst.OutStream,
                     // Treat any other name as an ADT reference (supports recursive payloads like Expr)
                     _ => new TAdt(tn.Name)
                 },
@@ -317,23 +250,17 @@ namespace AttoML.Core.Modules
                     : throw new ModuleException($"Unbound type variable '{tv.Name}"),
                 TypeArrow ta => new TFun(TypeFromTypeExpr(ta.From, typeParamMap), TypeFromTypeExpr(ta.To, typeParamMap)),
                 TypeTuple tt => new TTuple(tt.Items.Select(t => TypeFromTypeExpr(t, typeParamMap)).ToList()),
-                TypeApp tapp => tapp.Constructor switch
+                TypeApp tapp => (tapp.Constructor, tapp.Args.Select(t => TypeFromTypeExpr(t, typeParamMap)).ToList()) switch
                 {
-                    // Special handling for built-in list type (backward compatibility)
-                    "list" => new TList(TypeFromTypeExpr(tapp.Base, typeParamMap)),
-                    // All other type constructors are treated as parametric ADTs
-                    // This includes: option, result, map, set, and user-defined types
-                    _ => new TAdt(tapp.Constructor, new[] { TypeFromTypeExpr(tapp.Base, typeParamMap) })
+                    // Builtin types. "(t1, t2) list" is a list of tuples, since list takes one argument.
+                    ("list", var args) => new TList(args.Count == 1 ? args[0] : new TTuple(args)),
+                    ("set", var args) => new TSet(args.Count == 1 ? args[0] : new TTuple(args)),
+                    ("map", { Count: 2 } args) => new TMap(args[0], args[1]),
+                    // All others are ADTs, such as option, result and user-defined types
+                    (var ctor, var args) => new TAdt(ctor, args)
                 },
                 _ => throw new ModuleException("Unknown type expr")
             };
-        }
-
-        private static Types.Subst tiUnifyHelper(TypeInference ti, TypeT a, TypeT b)
-        {
-            // Use TypeInference's private Unify via a small indirection: expose AssertUnify which calls Unify.
-            ti.AssertUnify(a, b);
-            return new Types.Subst();
         }
     }
 }

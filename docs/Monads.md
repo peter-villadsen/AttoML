@@ -131,7 +131,7 @@ Parser combinators provide:
 (* Parse key-value pairs like: name=Alice *)
 let keyValue =
     Parser.bind Parser.identifier (fun key ->
-        Parser.bind (Parser.char '=') (fun _ ->
+        Parser.bind (Parser.char "=") (fun _ ->
             Parser.bind Parser.identifier (fun value ->
                 Parser.pure (key, value)
             )
@@ -202,14 +202,14 @@ TextIO.print (String.concatList (List.map String.ofInt numbers))
 
 ### Random Number Generator
 
-AttoML includes a Linear Congruential Generator using the State monad:
+AttoML includes a Lehmer random number generator using the State monad:
 
 ```ocaml
 structure Random = {
     (* Generate random number in [0, n) *)
     fun next n =
         State.bind State.get (fun seed ->
-            let newSeed = (seed * 1103515245 + 12345) mod 2147483648 in
+            let newSeed = step seed in  (* step: see Prelude/State.atto *)
             State.bind (State.put newSeed) (fun _ ->
                 State.pure (newSeed mod n)
             )

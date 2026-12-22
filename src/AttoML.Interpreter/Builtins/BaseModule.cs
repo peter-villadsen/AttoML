@@ -16,26 +16,12 @@ namespace AttoML.Interpreter.Builtins
             m["div"] = Curry2(NumericDiv());
             m["idiv"] = Curry2(IntDiv());
             m["mod"] = Curry2(IntMod());
-            m["eq"]  = Curry2((a,b) => new BoolVal(EqualsVal(a,b)));
+            m["eq"]  = Curry2((a,b) => new BoolVal(ValueEqualityComparer.Instance.Equals(a, b)));
             m["lt"]  = Curry2(NumericCmp((x,y) => x < y, (x,y) => x < y));
             m["and"] = Curry2((a,b) => new BoolVal(((BoolVal)a).Value && ((BoolVal)b).Value));
             m["or"]  = Curry2((a,b) => new BoolVal(((BoolVal)a).Value || ((BoolVal)b).Value));
             m["not"] = new ClosureVal(a => new BoolVal(!((BoolVal)a).Value));
             return new ModuleVal(m);
-        }
-
-        private static bool EqualsVal(Value a, Value b)
-        {
-            if (a is IntVal ai && b is IntVal bi) return ai.Value == bi.Value;
-            if (a is FloatVal af && b is FloatVal bf) return af.Value == bf.Value;
-            if (a is IntInfVal aii && b is IntInfVal bii) return aii.Value == bii.Value;
-            if (a is StringVal asv && b is StringVal bsv) return asv.Value == bsv.Value;
-            if (a is BoolVal ab && b is BoolVal bb) return ab.Value == bb.Value;
-            if (a is UnitVal && b is UnitVal) return true;
-            // Use the Equals override for ADT values (and other types)
-            if (a is AdtVal || b is AdtVal) return a.Equals(b);
-            // Fallback to reference equality for other types
-            return ReferenceEquals(a, b);
         }
 
         private static Value Curry2(Func<Value, Value, Value> f)

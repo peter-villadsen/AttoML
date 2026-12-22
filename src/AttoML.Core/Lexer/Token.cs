@@ -58,6 +58,7 @@ namespace AttoML.Core.Lexer
         At,    // '@'
         Bar,   // '|'
         Pipe,  // '|>'
+        SemiSemi, // ';;' ends a top-level expression or declaration
         LessThan, // '<'
         GreaterThan, // '>'
         LessEqual,   // '<='

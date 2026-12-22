@@ -4,6 +4,18 @@ AttoML is a small ML-like language implemented in C#. It has a shared frontend (
 
 ## What's New! 🎉
 
+### Tail Calls in Constant Stack Space
+The interpreter now **eliminates tail calls**, so loops written as recursion no longer overflow the stack:
+
+```ml
+let rec loop n = fun acc ->
+  if n = 0 then acc else loop (n - 1) (acc + 1)
+in loop 1000000 0
+(* val it : int = 1000000 *)
+```
+
+This covers every tail call between AttoML functions, including mutual recursion and calls through function parameters. See [Tail Calls and Recursion Depth](#tail-calls-and-recursion-depth) for the rules and measurements.
+
 ### Arbitrary Precision Integers (IntInf)
 AttoML now supports **arbitrary precision integers** using Standard ML's IntInf interface! Work with numbers of unlimited size:
 
@@ -74,7 +86,8 @@ List.foldl (fun a -> fun x -> a + x) 0 (List.filter (fun x -> x > 5) (List.map (
   - Tuple patterns: `fun (x, y) -> x + y`
 - **Application**: `f x` with left-associativity and currying
 - **Let bindings**: `let x = expr in body` with type annotations
-- **Recursion**: `let rec f x = body in rest`
+- **Recursion**: `let rec f x = body in rest`, or a top-level `fun f x = body`, which can call itself
+- **Scoping**: functions keep using the definitions that were in scope when they were defined, even if a name is redefined later
 - **Conditionals**: `if cond then expr1 else expr2`
 - **Comments**:
   - Block comments: `(* ... *)` with nesting support
@@ -173,9 +186,8 @@ getOr None 3.14             (* float -> float *)
 
 ### Pattern Matching
 Full pattern matching with `match...with` syntax:
-- **Primary syntax**: `match expr with pat1 -> e1 | pat2 -> e2`
-- **With explicit end**: `match expr with ... end` (recommended for nested matches)
-- **Backward compatible**: `case expr of ...` (legacy syntax, still supported)
+- **Syntax**: `match expr with pat1 -> e1 | pat2 -> e2 end`
+- The older `case expr of ...` syntax is no longer supported
 
 **Pattern types:**
 - **Wildcard**: `_`
@@ -191,7 +203,7 @@ Full pattern matching with `match...with` syntax:
 - **Nested patterns**: All patterns compose recursively
 
 **Nested Matching:**
-For deeply nested or complex match expressions, use the `end` keyword to avoid ambiguity:
+The closing `end` keeps nested matches unambiguous:
 ```ml
 match Some 42 with
   Some x ->
@@ -203,7 +215,7 @@ match Some 42 with
 end
 ```
 
-The `end` keyword is optional for simple cases but recommended for clarity in nested matches.
+The `end` keyword is required for every `match`.
 
 ### Type System
 - **Primitive types**: `int`, `bool`, `float`, `intinf`, `string`, `unit`
@@ -219,10 +231,10 @@ The `end` keyword is optional for simple cases but recommended for clarity in ne
   - Type annotations: `let x : int = 5 in ...`
 
 ### Operators
-- **Arithmetic**: `+`, `-`, `*`, `/` (polymorphic over int/float)
+- **Arithmetic**: `+`, `-`, `*`, `/` (`int`, `float` or `intinf`, but not mixed)
 - **Integer**: `div`, `mod` (raises `Div` exception on zero)
-- **Relational**: `<`, `>`, `<=`, `>=` (polymorphic)
-- **Equality**: `=` (structural), `<>` (inequality)
+- **Relational**: `<`, `>`, `<=`, `>=` (numbers of the same type)
+- **Equality**: `=` (structural), `<>` (inequality), on all types that contain no functions
 - **Boolean**: `andthen`/`andalso` (short-circuit AND), `orelse` (short-circuit OR)
 - **List**: `@` (concatenation), `::` (cons in patterns and expressions)
 - **Pipe**: `|>` (forward application for function chaining)
@@ -397,7 +409,7 @@ val it : [int] = [6, 8, 10]
 >> Some 10
    |> Option.map (fun x -> x * 3)
    |> Option.filter (fun x -> x > 20)
-   |> Option.getOr 0
+   |> (fun opt -> Option.getOr opt 0)
 val it : int = 30
 
 >> (* Math pipeline *)
@@ -555,9 +567,17 @@ Run AttoML files:
 dotnet run --project src/AttoML.Interpreter path/to/file.atto
 ```
 
+A file can contain several top-level expressions. They run in order and each result is printed. Use `;;` to end an expression when the next line would otherwise continue it (see `docs/REPL.md`):
+```ml
+1 + 1;;
+"two";;
+val x = 3;;
+x * 2
+```
+
 ## Complex Numbers (Prelude)
 
-AttoML ships with a complex numbers module written in AttoML itself, loaded automatically:
+AttoML ships with a complex numbers module written in AttoML itself. Like `Char`, `Parser`, `State`, `Random`, `Writer`, `Traced`, `SymCalc`, `EGraph`, `LaTeXRewrite` and `LaTeX`, it is loaded automatically the first time a program refers to it:
 
 ```ml
 open Complex
@@ -569,7 +589,7 @@ val s = add a b
 val p = mul a b
 val m = magnitude a
 
-match toPolar b with (mag, theta) => ofPolar mag theta
+match toPolar b with (mag, theta) => ofPolar mag theta end
 ```
 
 Type: `datatype Complex = C of float * float`
@@ -651,27 +671,26 @@ Functions: `isSome`, `isNone`, `getOr`, `map`, `bind`, `filter`, `fold`, `toList
 
 ### Result Module
 
-Provides the `Result` type for error handling with Ok/Error variants:
+Provides the generic `('a, 'b) result` type for operations that return a value of type `'a` or an error of type `'b`:
 
 ```ml
->> datatype Result = Ok of int | Error of int
 >> Result.isOk (Ok 42)
 val it : bool = true
 
->> Result.getOr (Error 1) 99
+>> Result.getOr (Error "not found") 99
 val it : int = 99
 
 >> Result.map (fn x => x * 2) (Ok 21)
-val it : Result = <Ok 42>
+val it : (int, 'a) result = <Ok 42>
 
->> Result.mapError (fn e => e + 100) (Error 1)
-val it : Result = <Error 101>
+>> Result.mapError (fn e => "Error: " ^ e) (Error "not found")
+val it : ('a, string) result = <Error "Error: not found">
 
->> Result.bind (fn x => if x > 0 then Ok (x * 2) else Error 1) (Ok 21)
-val it : Result = <Ok 42>
+>> Result.bind (fn x => if x > 0 then Ok (x * 2) else Error "negative") (Ok 21)
+val it : (int, string) result = <Ok 42>
 
->> Result.fold (fn x => x + 10) (fn e => 0) (Ok 32)
-val it : int = 42
+>> Result.fold String.ofInt (fn e => e) (Error "not found")
+val it : string = "not found"
 ```
 
 Functions: `isOk`, `isError`, `getOr`, `getError`, `map`, `mapError`, `bind`, `andThen`, `orElse`, `fold`, `toOption`, `errorToOption`, `map2`, `andAlso`, `orElse2`
@@ -758,6 +777,35 @@ val it : int = 2
 
 Functions: `empty`, `singleton`, `add`, `remove`, `get`, `contains`, `size`, `isEmpty`, `keys`, `values`, `toList`, `fromList`, `mapValues`, `fold`
 
+## Tail Calls and Recursion Depth
+
+A call in **tail position** reuses the current evaluator frame instead of adding to the stack. The tail positions are:
+
+- the body of a function, `let` or `let rec`
+- both branches of `if`, and the right-hand side of `andalso`/`andthen` and `orelse`
+- the branches of `match`
+- the handler branches of `handle`
+
+These still use stack space:
+
+- **Non-tail calls**, such as `n + sum (n - 1)`. Use an accumulator for deep recursion.
+- **The expression protected by `handle`**, because the handler must stay active while it runs.
+- **Functions called back by builtins**, such as the argument to `List.map`. Iterating over a long list is fine; recursing through the callback uses stack.
+
+Overflowing the stack terminates the interpreter process; it can't be caught with `handle`.
+
+### Results
+
+Environments also changed: entering a scope used to copy every visible binding, including all globals, and now adds a single link. Measured with Release builds on one Windows 11 machine (.NET 9); expect different absolute numbers elsewhere.
+
+| Program | Before | After |
+|---|---|---|
+| Tail-recursive loop, maximum depth | about 2,350 | no stack limit (10,000,000 iterations in 4.2 s) |
+| Non-tail `sum`, maximum depth | about 1,600 | about 4,100 |
+| `fib 21`, including about 0.2 s of startup | about 610 ms | about 240 ms |
+
+Matching `x :: xs` still copies the tail of the list, so walking a list that way takes quadratic time.
+
 ## Architecture
 
 - **Core** (`AttoML.Core`):
@@ -771,11 +819,11 @@ Functions: `empty`, `singleton`, `add`, `remove`, `get`, `contains`, `size`, `is
 
 - **Interpreter** (`AttoML.Interpreter`):
   - `Value` and `Env` - Runtime values and environments
-  - `Evaluator` - Tree-walking interpreter with closures
+  - `Evaluator` - Tree-walking interpreter with closures and tail-call elimination
   - Built-ins: `Base`, `Math`, `List`, `String`
   - `Program` - REPL and file execution
 
-- **Tests**: xUnit test suite (321 tests, 316 passing) covering:
+- **Tests**: xUnit test suite (546 tests: 541 passing, 5 skipped) covering:
   - Lexing and parsing
   - Type inference and parametric polymorphism
   - Pattern matching

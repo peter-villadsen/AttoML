@@ -144,6 +144,10 @@ namespace AttoML.Core.Lexer
                 case ']':
                     Advance();
                     return new Token(TokenKind.RBracket, "]", start);
+                case ';' when Peek2() == ';':
+                    Advance();
+                    Advance();
+                    return new Token(TokenKind.SemiSemi, ";;", start);
                 case ',':
                     Advance();
                     return new Token(TokenKind.Comma, ",", start);

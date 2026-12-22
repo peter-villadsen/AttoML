@@ -263,6 +263,9 @@ namespace AttoML.Core.Parsing
                     }
                     sb.Append('}');
                     break;
+                case ExprDecl ed:
+                    PrintExpr(sb, ed.Expr);
+                    break;
                 case ValDecl vd:
                     sb.Append("val ").Append(vd.Name);
                     if (vd.TypeAnn != null)

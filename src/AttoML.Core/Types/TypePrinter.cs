@@ -18,18 +18,37 @@ namespace AttoML.Core.Types
         {
             if (type == null) return "<unknown>";
 
-            // Collect all TVars in order of appearance
-            var vars = CollectTypeVars(type);
+            return PrintAll(type)[0];
+        }
 
-            // Create mapping: TVar.Id -> pretty name ('a, 'b, 'c, ...)
-            var nameMap = new Dictionary<int, string>();
-            for (int i = 0; i < vars.Count; i++)
+        /// <summary>
+        /// Print several types that share variables, as in an error message, using the same names in each.
+        /// </summary>
+        public static string[] PrintAll(params Type[] types)
+        {
+            var nameMap = NameVars(types.SelectMany(Scheme.TypeVars));
+            return types.Select(t => PrintType(t, nameMap)).ToArray();
+        }
+
+        /// <summary>
+        /// Names variables 'a, 'b, ... in order of first appearance. Those that need equality are
+        /// written ''a, and those that only stand for numbers 'num, 'num2, ...
+        /// </summary>
+        private static Dictionary<int, string> NameVars(IEnumerable<TVar> vars)
+        {
+            var names = new Dictionary<int, string>();
+            int general = 0, numeric = 0;
+            foreach (var v in vars)
             {
-                nameMap[vars[i].Id] = GenerateName(i);
+                if (names.ContainsKey(v.Id)) continue;
+                names[v.Id] = v.Kind switch
+                {
+                    TypeKind.Numeric => ++numeric == 1 ? "'num" : $"'num{numeric}",
+                    TypeKind.Equality => "'" + GenerateName(general++),
+                    _ => GenerateName(general++)
+                };
             }
-
-            // Print type using the name map
-            return PrintType(type, nameMap);
+            return names;
         }
 
         /// <summary>
@@ -40,22 +59,8 @@ namespace AttoML.Core.Types
             if (scheme.Quantified.Count == 0)
                 return Print(scheme.Type);
 
-            // Create name map for quantified variables first (they should get 'a, 'b, 'c, ...)
-            var nameMap = new Dictionary<int, string>();
-            for (int i = 0; i < scheme.Quantified.Count; i++)
-            {
-                nameMap[scheme.Quantified[i].Id] = GenerateName(i);
-            }
-
-            // Collect any additional free variables in the type body
-            var additionalVars = CollectTypeVars(scheme.Type)
-                .Where(v => !nameMap.ContainsKey(v.Id))
-                .ToList();
-
-            for (int i = 0; i < additionalVars.Count; i++)
-            {
-                nameMap[additionalVars[i].Id] = GenerateName(scheme.Quantified.Count + i);
-            }
+            // Quantified variables first, so they get 'a, 'b, 'c, ...
+            var nameMap = NameVars(scheme.Quantified.Concat(Scheme.TypeVars(scheme.Type)));
 
             var quantNames = string.Join(" ", scheme.Quantified.Select(v => nameMap[v.Id]));
             return $"forall {quantNames}. {PrintType(scheme.Type, nameMap)}";
@@ -76,64 +81,6 @@ namespace AttoML.Core.Types
             int first = (index / 26) - 1;
             int second = index % 26;
             return $"'{(char)('a' + first)}{(char)('a' + second)}";
-        }
-
-        /// <summary>
-        /// Collect all type variables in a type in order of first appearance.
-        /// </summary>
-        private static List<TVar> CollectTypeVars(Type t)
-        {
-            var seen = new HashSet<int>();
-            var result = new List<TVar>();
-            CollectRec(t, seen, result);
-            return result;
-        }
-
-        private static void CollectRec(Type t, HashSet<int> seen, List<TVar> result)
-        {
-            switch (t)
-            {
-                case TVar v:
-                    if (!seen.Contains(v.Id))
-                    {
-                        seen.Add(v.Id);
-                        result.Add(v);
-                    }
-                    break;
-
-                case TFun f:
-                    CollectRec(f.From, seen, result);
-                    CollectRec(f.To, seen, result);
-                    break;
-
-                case TTuple tt:
-                    foreach (var item in tt.Items)
-                        CollectRec(item, seen, result);
-                    break;
-
-                case TList tl:
-                    CollectRec(tl.Elem, seen, result);
-                    break;
-
-                case TSet ts:
-                    CollectRec(ts.Elem, seen, result);
-                    break;
-
-                case TMap tm:
-                    CollectRec(tm.Key, seen, result);
-                    CollectRec(tm.Value, seen, result);
-                    break;
-
-                case TRecord tr:
-                    foreach (var kv in tr.Fields.Values)
-                        CollectRec(kv, seen, result);
-                    break;
-
-                case TAdt ta:
-                    foreach (var arg in ta.TypeArgs)
-                        CollectRec(arg, seen, result);
-                    break;
-            }
         }
 
         /// <summary>
