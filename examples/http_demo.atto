@@ -13,7 +13,7 @@ val _ = TextIO.print "\n\n"
 
 (* 2. POST request with body *)
 (*
-val postResponse = Http.post ("https://httpbin.org/post", "test data")
+val postResponse = Http.post "https://httpbin.org/post" "test data"
 val _ = TextIO.print "POST response:\n"
 val _ = TextIO.print postResponse
 val _ = TextIO.print "\n\n"
@@ -22,7 +22,7 @@ val _ = TextIO.print "\n\n"
 (* 3. POST JSON data *)
 (*
 val jsonData = "{\"name\": \"AttoML\", \"version\": \"1.0\"}"
-val jsonResponse = Http.postJson ("https://httpbin.org/post", jsonData)
+val jsonResponse = Http.postJson "https://httpbin.org/post" jsonData
 val _ = TextIO.print "POST JSON response:\n"
 val _ = TextIO.print jsonResponse
 val _ = TextIO.print "\n\n"
@@ -31,7 +31,7 @@ val _ = TextIO.print "\n\n"
 (* 4. GET with custom headers *)
 (*
 val headers = [("User-Agent", "AttoML/1.0"), ("Accept", "application/json")]
-val headerResponse = Http.getWithHeaders ("https://httpbin.org/headers", headers)
+val headerResponse = Http.getWithHeaders "https://httpbin.org/headers" headers
 val _ = TextIO.print "GET with headers response:\n"
 val _ = TextIO.print headerResponse
 val _ = TextIO.print "\n"

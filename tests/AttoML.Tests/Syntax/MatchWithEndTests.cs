@@ -63,20 +63,16 @@ namespace AttoML.Tests.Syntax
             Assert.Equal(15, ((IntVal)v).Value);
         }
 
-        [Fact(Skip = "case...of syntax has been removed in favor of match...with...end")]
+        [Fact]
         public void OldCaseSyntaxNoLongerSupported()
         {
-            // This syntax is no longer supported. Use match...with...end instead.
+            // Use match...with...end instead
             var src = @"
                 type Color = Red | Green | Blue
                 case Red of Red -> 1 | Green -> 2 | Blue -> 3
             ";
 
-            var (_, ev, expr, _) = CompileAndInitialize(src);
-            var v = ev.Eval(expr!, ev.GlobalEnv);
-
-            Assert.IsType<IntVal>(v);
-            Assert.Equal(1, ((IntVal)v).Value);
+            Assert.Throws<ParseException>(() => new Frontend().Compile(src));
         }
 
         [Fact]
