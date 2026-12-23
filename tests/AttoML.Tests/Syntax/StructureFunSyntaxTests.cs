@@ -148,7 +148,7 @@ isZero 0
             ev.ApplyOpen(decls);
             var v = ev.Eval(expr!, ev.GlobalEnv);
             Assert.IsType<BoolVal>(v);
-            Assert.Equal(true, ((BoolVal)v).Value);
+            Assert.True(((BoolVal)v).Value);
         }
 
         [Fact]

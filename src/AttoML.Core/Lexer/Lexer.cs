@@ -48,21 +48,22 @@ namespace AttoML.Core.Lexer
             }
 
             // Numbers: int or float or intinf
-            if (char.IsDigit(c))
+            if (char.IsAsciiDigit(c))
             {
-                var num = ReadWhile(ch => char.IsDigit(ch));
+                var num = ReadWhile(char.IsAsciiDigit);
+                var text = num;
                 if (!IsEOF && Peek() == '.')
                 {
                     Advance();
-                    var frac = ReadWhile(ch => char.IsDigit(ch));
-                    var text = num + "." + frac;
+                    text += "." + ReadWhile(char.IsAsciiDigit);
                     // Check for IntInf suffix after decimal (error case)
                     if (!IsEOF && Peek() == 'I')
                     {
                         throw new LexerException($"IntInf literal cannot have decimal point: {text}I", _pos);
                     }
-                    return new Token(TokenKind.FloatLiteral, text, start);
                 }
+                text += ReadExponent();
+                if (text != num) return new Token(TokenKind.FloatLiteral, text, start);
                 // Check for IntInf suffix 'I'
                 if (!IsEOF && Peek() == 'I')
                 {
@@ -82,10 +83,7 @@ namespace AttoML.Core.Lexer
                     if (Peek() == '\\')
                     {
                         Advance();
-                        if (IsEOF)
-                        {
-                            break;
-                        }
+                        if (IsEOF) break; // reported below
                         char esc = Peek();
                         Advance();
                         sb.Append(esc switch
@@ -104,10 +102,8 @@ namespace AttoML.Core.Lexer
                         Advance();
                     }
                 }
-                if (!IsEOF && Peek() == '"')
-                {
-                    Advance();
-                }
+                if (IsEOF) throw new LexerException("String has no closing '\"'", start) { AtEnd = true };
+                Advance();
                 return new Token(TokenKind.StringLiteral, sb.ToString(), start);
             }
 
@@ -229,7 +225,7 @@ namespace AttoML.Core.Lexer
                     return new Token(TokenKind.Minus, "-", start);
             }
 
-            throw new LexerException($"Unexpected character '{c}' at position {start}", start);
+            throw new LexerException($"Unexpected character '{c}'", start);
         }
 
         private void SkipWhitespaceAndComments()
@@ -263,8 +259,8 @@ namespace AttoML.Core.Lexer
         {
             // Assume current position is at '(' and next is '*'
             // Consume the initial '(*'
+            int start = _pos;
             Advance(); // '('
-            if (IsEOF) throw new LexerException("Unterminated comment");
             Advance(); // '*'
             int depth = 1;
             while (!IsEOF && depth > 0)
@@ -273,7 +269,6 @@ namespace AttoML.Core.Lexer
                 if (Peek() == '(' && Peek2() == '*')
                 {
                     Advance(); // '('
-                    if (IsEOF) throw new LexerException("Unterminated comment");
                     Advance(); // '*'
                     depth++;
                     continue;
@@ -282,7 +277,6 @@ namespace AttoML.Core.Lexer
                 if (Peek() == '*' && Peek2() == ')')
                 {
                     Advance(); // '*'
-                    if (IsEOF) throw new LexerException("Unterminated comment");
                     Advance(); // ')'
                     depth--;
                     continue;
@@ -292,7 +286,7 @@ namespace AttoML.Core.Lexer
             }
             if (depth > 0)
             {
-                throw new LexerException("Unterminated comment");
+                throw new LexerException("Comment has no closing '*)'", start) { AtEnd = true };
             }
         }
 
@@ -331,6 +325,18 @@ namespace AttoML.Core.Lexer
                 "orelse" => TokenKind.OrElse,
                 _ => TokenKind.Identifier,
             };
+        }
+
+        // Reads an exponent such as e10 or E-5. Anything else that starts with an e is not part of the number.
+        private string ReadExponent()
+        {
+            if (IsEOF || Peek() is not ('e' or 'E')) return "";
+            int digits = Peek2() is '+' or '-' ? _pos + 2 : _pos + 1;
+            if (digits >= _text.Length || !char.IsAsciiDigit(_text[digits])) return "";
+            int start = _pos;
+            _pos = digits;
+            ReadWhile(char.IsAsciiDigit);
+            return _text.Substring(start, _pos - start);
         }
 
         private string ReadWhile(Func<char, bool> p)

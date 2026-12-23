@@ -46,7 +46,7 @@ namespace AttoML.Tests.Patterns
         {
             var src = "type Option = None | Some of int\nmatch Some 1 with None -> 0 end";
             var (_, ev, expr, _) = CompileAndInitialize(src);
-            Assert.Throws<Exception>(() => ev.Eval(expr!, ev.GlobalEnv));
+            Assert.Throws<AttoException>(() => ev.Eval(expr!, ev.GlobalEnv));
         }
     }
 }

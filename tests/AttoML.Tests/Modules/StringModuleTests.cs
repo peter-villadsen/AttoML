@@ -124,5 +124,10 @@ namespace AttoML.Tests.Modules
                 Assert.True(iv.Value > 0);
             }
         }
+
+        [Theory] // a soft hyphen, which comparison by language rules ignores
+        [InlineData("String.isPrefix \"a\u00ad\" \"ab\"")]
+        [InlineData("String.isSuffix \"\u00adb\" \"ab\"")]
+        public void PrefixAndSuffix_CompareCharacters(string source) => Assert.EndsWith(" = false", RunProgram(source)[0]);
     }
 }

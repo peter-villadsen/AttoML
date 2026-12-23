@@ -32,18 +32,26 @@ namespace AttoML.Core.Types
 
         /// <summary>
         /// Names variables 'a, 'b, ... in order of first appearance. Those that need equality are
-        /// written ''a, and those that only stand for numbers 'num, 'num2, ...
+        /// written ''a. Those that stand for a few types only are 'ord, 'num or 'integral, then 'num2, ...
         /// </summary>
         private static Dictionary<int, string> NameVars(IEnumerable<TVar> vars)
         {
             var names = new Dictionary<int, string>();
-            int general = 0, numeric = 0;
+            int general = 0;
+            var special = new Dictionary<TypeKind, int>();
+            string Special(string name, TypeKind kind)
+            {
+                int count = special[kind] = special.GetValueOrDefault(kind) + 1;
+                return count == 1 ? name : name + count;
+            }
             foreach (var v in vars)
             {
                 if (names.ContainsKey(v.Id)) continue;
                 names[v.Id] = v.Kind switch
                 {
-                    TypeKind.Numeric => ++numeric == 1 ? "'num" : $"'num{numeric}",
+                    TypeKind.Ordered => Special("'ord", v.Kind),
+                    TypeKind.Numeric => Special("'num", v.Kind),
+                    TypeKind.Integral => Special("'integral", v.Kind),
                     TypeKind.Equality => "'" + GenerateName(general++),
                     _ => GenerateName(general++)
                 };

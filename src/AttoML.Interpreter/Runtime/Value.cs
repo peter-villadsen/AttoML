@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Linq;
 using AttoML.Core.Parsing;
 using System.Numerics;
@@ -19,7 +20,7 @@ namespace AttoML.Interpreter.Runtime
         {
             Value = v;
         }
-        public override string ToString() => Value.ToString();
+        public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);
     }
 
     public sealed class FloatVal : Value
@@ -29,7 +30,7 @@ namespace AttoML.Interpreter.Runtime
         {
             Value = v;
         }
-        public override string ToString() => Value.ToString();
+        public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);
     }
 
     public sealed class IntInfVal : Value
@@ -39,7 +40,7 @@ namespace AttoML.Interpreter.Runtime
         {
             Value = v;
         }
-        public override string ToString() => Value.ToString() + "I";
+        public override string ToString() => Value.ToString(CultureInfo.InvariantCulture) + "I";
     }
 
     public sealed class StringVal : Value
@@ -165,7 +166,7 @@ namespace AttoML.Interpreter.Runtime
         {
             Elements = elements;
         }
-        public override string ToString() => "{" + string.Join(", ", Elements.Select(x => x.ToString()).OrderBy(x => x)) + "}";
+        public override string ToString() => "{" + string.Join(", ", Elements.Select(x => x.ToString()).OrderBy(x => x, StringComparer.Ordinal)) + "}";
     }
 
     public sealed class MapVal : Value
@@ -175,7 +176,7 @@ namespace AttoML.Interpreter.Runtime
         {
             Entries = entries;
         }
-        public override string ToString() => "{" + string.Join(", ", Entries.Select(kv => $"{kv.Key} -> {kv.Value}").OrderBy(x => x)) + "}";
+        public override string ToString() => "{" + string.Join(", ", Entries.Select(kv => $"{kv.Key} -> {kv.Value}").OrderBy(x => x, StringComparer.Ordinal)) + "}";
     }
 
     public sealed class RecordVal : Value

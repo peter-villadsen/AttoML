@@ -2,16 +2,38 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using AttoML.Core;
 using AttoML.Core.Modules;
 using AttoML.Core.Parsing;
+using AttoML.Interpreter.Builtins;
 using AttoML.Interpreter.Runtime;
 
 namespace AttoML.Interpreter
 {
     public sealed class Evaluator
     {
-        public Env GlobalEnv { get; } = new Env();
-        public Dictionary<string, ModuleVal> Modules { get; } = new();
+        public Env GlobalEnv { get; private set; } = new Env();
+        public Dictionary<string, ModuleVal> Modules { get; private set; } = new();
+
+        // What operators mean does not depend on what the program defines
+        private static readonly Dictionary<string, Value> Operators = BuildOperators();
+
+        private static Dictionary<string, Value> BuildOperators()
+        {
+            var operators = BaseModule.Build().Members.ToDictionary(m => $"Base.{m.Key}", m => m.Value);
+            operators["List.append"] = ListModule.Build().Members["append"];
+            operators["List.cons"] = ListModule.Build().Members["cons"];
+            operators["String.concat"] = StringModule.Build().Members["concat"];
+            return operators;
+        }
+
+        /// <summary>Remembers all definitions made so far. Calling the result goes back to them, for example after an error.</summary>
+        public Action Snapshot()
+        {
+            var (env, modules) = (GlobalEnv.Clone(), new Dictionary<string, ModuleVal>(Modules));
+            return () => (GlobalEnv, Modules) = (env, modules);
+        }
 
         // Uses public Runtime.AttoException for cross-module throwing/handling
 
@@ -41,20 +63,12 @@ namespace AttoML.Interpreter
                 // Now evaluate all bindings - they can reference each other
                 foreach (var (bn, bexpr, _) in s.OrderedBindings)
                 {
-                    try
-                    {
-                        var v = Eval(bexpr, localEnv);
-                        members[bn] = v;
-                        // Update the placeholder so any closures that captured it will see the real value
-                        placeholders[bn].ActualValue = v;
-                        // Also update localEnv for subsequent bindings
-                        localEnv.Set(bn, v);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Error evaluating {s.Name}.{bn}: {ex.Message}");
-                        throw;
-                    }
+                    var v = Eval(bexpr, localEnv);
+                    members[bn] = v;
+                    // Update the placeholder so any closures that captured it will see the real value
+                    placeholders[bn].ActualValue = v;
+                    // Also update localEnv for subsequent bindings
+                    localEnv.Set(bn, v);
                 }
                 
                 var modVal = new ModuleVal(members);
@@ -75,7 +89,7 @@ namespace AttoML.Interpreter
                 {
                     if (!Modules.TryGetValue(od.Name, out var mv))
                     {
-                        throw new Exception($"Unknown module {od.Name}");
+                        throw new ModuleException($"Unknown module {od.Name}");
                     }
                     foreach (var kv in mv.Members)
                     {
@@ -93,6 +107,16 @@ namespace AttoML.Interpreter
         {
             foreach (var d in decls)
             {
+                if (d is FunGroupDecl group)
+                {
+                    // All closures share one scope, in which they find each other
+                    var scope = GlobalEnv.Clone();
+                    var closures = group.Functions.Select(b => (b.Name, Value: new ClosureVal(this, ((Fun)b.Expr).Param, ((Fun)b.Expr).Body, scope))).ToList();
+                    foreach (var (fun, closure) in closures) scope.Bind(fun, closure);
+                    foreach (var (fun, closure) in closures) GlobalEnv.Set(fun, closure);
+                    foreach (var (_, closure) in closures) yield return closure;
+                    continue;
+                }
                 var (name, expr) = d switch
                 {
                     ValDecl vd => (vd.Name, vd.Expr),
@@ -128,6 +152,7 @@ namespace AttoML.Interpreter
         /// </remarks>
         public Value Eval(Expr expr, Env env)
         {
+            if (!RuntimeHelpers.TryEnsureSufficientExecutionStack()) throw new AttoException("Fail", "stack overflow");
             while (true)
             {
                 switch (expr)
@@ -239,11 +264,12 @@ namespace AttoML.Interpreter
         private static Value ResolvePlaceholder(Value value, string name)
         {
             if (value is not PlaceholderVal ph) return value;
-            return ph.ActualValue ?? throw new Exception($"Variable {name} used before initialization");
+            return ph.ActualValue ?? throw new AttoException("Fail", $"{name} is used before it is initialized");
         }
 
         private static Value LookupQualified(Qualify q, Env env)
         {
+            if (q.IsOperator) return Operators[q.FullName];
             // Check if this is record field access
             if (env.TryGet(q.Module, out var recVal) && recVal is RecordVal rv)
             {
@@ -253,11 +279,10 @@ namespace AttoML.Interpreter
                 return fieldVal;
             }
             // Otherwise treat as qualified module name
-            var qname = $"{q.Module}.{q.Name}";
-            if (!env.TryGet(qname, out var value))
+            if (!env.TryGet(q.FullName, out var value))
             {
                 // Fallback: allow unqualified lookup if qualified binding not present (e.g., constructors)
-                if (!env.TryGet(q.Name, out value)) throw new Exception($"Unbound qualified name {qname}");
+                if (!env.TryGet(q.Name, out value)) throw new Exception($"Unbound qualified name {q.FullName}");
             }
             return ResolvePlaceholder(value, q.Name);
         }
@@ -319,25 +344,8 @@ namespace AttoML.Interpreter
 
         private static Exception NonExhaustiveMatch(Value scrut, Match m)
         {
-            var casesDesc = string.Join(" | ", m.Cases.Select(c => DescribePat(c.Pat) + (c.Guard != null ? " when ..." : "")));
-            return new Exception($"Non-exhaustive match on {scrut} with cases {casesDesc}");
-        }
-
-        private static string DescribePat(Pattern p)
-        {
-            return p switch
-            {
-                PCtor pc => pc.Module != null ? $"{pc.Module}.{pc.Name}" : pc.Name,
-                PTuple pt => $"({string.Join(", ", pt.Items.Select(DescribePat))})",
-                PVar pv => pv.Name,
-                PWildcard => "_",
-                PInt pi => pi.Value.ToString(),
-                PFloat pf => pf.Value.ToString(),
-                PString ps => '"' + ps.Value + '"',
-                PBool pb => pb.Value ? "true" : "false",
-                PUnit => "()",
-                _ => p.GetType().Name
-            };
+            var casesDesc = string.Join(" | ", m.Cases.Select(c => AstPrinter.Print(c.Pat) + (c.Guard != null ? " when ..." : "")));
+            return new AttoException("Match", $"no case for {scrut} in {casesDesc}");
         }
 
         /// <summary>

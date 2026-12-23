@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace AttoML.Core.Parsing
@@ -18,36 +20,100 @@ namespace AttoML.Core.Parsing
             return sb.ToString();
         }
 
+        public static string Print(Pattern pattern)
+        {
+            var sb = new StringBuilder();
+            PrintPattern(sb, pattern);
+            return sb.ToString();
+        }
+
+        private static string Text(string value) =>
+            "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t") + "\"";
+
+        private static string Text(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+        private static string Text(BigInteger value) => value.ToString(CultureInfo.InvariantCulture) + "I";
+
+        private static string Text(double value)
+        {
+            var text = value.ToString("R", CultureInfo.InvariantCulture);
+            return text.Contains('.') || text.Contains('E') ? text : text + ".0"; // still a float when read again
+        }
+
+        private static void PrintSeparated<T>(StringBuilder sb, IReadOnlyList<T> items, string separator, Action<T> print)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i > 0) sb.Append(separator);
+                print(items[i]);
+            }
+        }
+
+        // Prints an expression in a place where only some forms can go without parentheses
+        private static void PrintOperand(StringBuilder sb, Expr expr, bool allowApp)
+        {
+            var simple = expr switch
+            {
+                IntLit i => i.Value >= 0,
+                FloatLit f => !double.IsNegative(f.Value),
+                IntInfLit i => i.Value.Sign >= 0,
+                StringLit or BoolLit or UnitLit or Var or Qualify or RecordAccess or Tuple or ListLit or RecordLit => true,
+                App => allowApp,
+                _ => false
+            };
+            if (!simple) sb.Append('(');
+            PrintExpr(sb, expr);
+            if (!simple) sb.Append(')');
+        }
+
+        private static void PrintCases(StringBuilder sb, List<(Pattern Pat, Expr? Guard, Expr Expr)> cases)
+        {
+            PrintSeparated(sb, cases, " | ", c =>
+            {
+                PrintPattern(sb, c.Pat);
+                if (c.Guard != null)
+                {
+                    sb.Append(" when ");
+                    PrintOperand(sb, c.Guard, allowApp: true);
+                }
+                sb.Append(" -> ");
+                PrintOperand(sb, c.Expr, allowApp: true); // a 'handle' here would take the cases that follow
+            });
+        }
+
         private static void PrintExpr(StringBuilder sb, Expr expr)
         {
             switch (expr)
             {
-                case IntLit i: sb.Append(i.Value); break;
-                case FloatLit f: sb.Append(f.Value); break;
-                case StringLit s: sb.Append('"').Append(s.Value).Append('"'); break;
+                case IntLit i: sb.Append(Text(i.Value)); break;
+                case FloatLit f: sb.Append(Text(f.Value)); break;
+                case IntInfLit i: sb.Append(Text(i.Value)); break;
+                case StringLit s: sb.Append(Text(s.Value)); break;
                 case BoolLit b: sb.Append(b.Value ? "true" : "false"); break;
                 case UnitLit: sb.Append("()"); break;
                 case Var v: sb.Append(v.Name); break;
+                case Qualify q: sb.Append(q.FullName); break;
                 case Fun fun:
                     sb.Append("fun ").Append(fun.Param).Append(" -> ");
                     PrintExpr(sb, fun.Body);
                     break;
                 case App app:
-                    sb.Append('(');
-                    PrintExpr(sb, app.Func);
-                    sb.Append(' ').
-                        Append(' ');
-                    PrintExpr(sb, app.Arg);
-                    sb.Append(')');
+                    PrintOperand(sb, app.Func, allowApp: true);
+                    sb.Append(' ');
+                    PrintOperand(sb, app.Arg, allowApp: false);
                     break;
                 case Let let:
-                    sb.Append("let ").Append(let.Name).Append(" = ");
+                    sb.Append("let ").Append(let.Name);
+                    PrintAnnotation(sb, let.TypeAnn);
+                    sb.Append(" = ");
                     PrintExpr(sb, let.Expr);
                     sb.Append(" in ");
                     PrintExpr(sb, let.Body);
                     break;
                 case LetRec lr:
-                    sb.Append("let rec ").Append(lr.Name).Append(' ').Append(lr.Param).Append(" = ");
+                    sb.Append("let rec ").Append(lr.Name).Append(' ').Append(lr.Param);
+                    PrintAnnotation(sb, lr.TypeAnn);
+                    sb.Append(" = ");
                     PrintExpr(sb, lr.FuncBody);
                     sb.Append(" in ");
                     PrintExpr(sb, lr.InBody);
@@ -59,81 +125,53 @@ namespace AttoML.Core.Parsing
                     break;
                 case Tuple tup:
                     sb.Append('(');
-                    for (int i = 0; i < tup.Items.Count; i++)
-                    {
-                        if (i > 0) sb.Append(", ");
-                        PrintExpr(sb, tup.Items[i]);
-                    }
+                    PrintSeparated(sb, tup.Items, ", ", e => PrintExpr(sb, e));
                     sb.Append(')');
                     break;
                 case ListLit ll:
                     sb.Append('[');
-                    for (int i = 0; i < ll.Items.Count; i++)
-                    {
-                        if (i > 0) sb.Append(", ");
-                        PrintExpr(sb, ll.Items[i]);
-                    }
+                    PrintSeparated(sb, ll.Items, ", ", e => PrintExpr(sb, e));
                     sb.Append(']');
                     break;
                 case RecordLit rl:
                     sb.Append('{');
-                    for (int i = 0; i < rl.Fields.Count; i++)
+                    PrintSeparated(sb, rl.Fields, ", ", f =>
                     {
-                        if (i > 0) sb.Append(", ");
-                        var (name, e) = rl.Fields[i];
-                        sb.Append(name).Append(" = ");
-                        PrintExpr(sb, e);
-                    }
+                        sb.Append(f.Name).Append(" = ");
+                        PrintExpr(sb, f.Expr);
+                    });
                     sb.Append('}');
                     break;
                 case RecordAccess ra:
-                    PrintExpr(sb, ra.Record);
+                    PrintOperand(sb, ra.Record, allowApp: false);
                     sb.Append('.').Append(ra.Field);
-                    break;
-                case Qualify q:
-                    sb.Append(q.Module).Append('.').Append(q.Name);
                     break;
                 case Match m:
                     sb.Append("match ");
                     PrintExpr(sb, m.Scrutinee);
                     sb.Append(" with ");
-                    for (int i = 0; i < m.Cases.Count; i++)
-                    {
-                        if (i == 0) sb.Append(' ');
-                        else sb.Append(" | ");
-                        var (pat, guard, ex) = m.Cases[i];
-                        PrintPattern(sb, pat);
-                        if (guard != null)
-                        {
-                            sb.Append(" when ");
-                            PrintExpr(sb, guard);
-                        }
-                        sb.Append(" -> ");
-                        PrintExpr(sb, ex);
-                    }
+                    PrintCases(sb, m.Cases);
+                    sb.Append(" end");
                     break;
                 case Raise r:
                     sb.Append("raise ");
                     PrintExpr(sb, r.Expr);
                     break;
                 case Handle h:
-                    PrintExpr(sb, h.Expr);
+                    PrintOperand(sb, h.Expr, allowApp: true);
                     sb.Append(" handle ");
-                    for (int i = 0; i < h.Cases.Count; i++)
-                    {
-                        if (i > 0) sb.Append(" | ");
-                        var (pat, guard, ex) = h.Cases[i];
-                        PrintPattern(sb, pat);
-                        if (guard != null)
-                        {
-                            sb.Append(" when ");
-                            PrintExpr(sb, guard);
-                        }
-                        sb.Append(" -> ");
-                        PrintExpr(sb, ex);
-                    }
+                    PrintCases(sb, h.Cases);
                     break;
+                default:
+                    throw new NotSupportedException($"Cannot print {expr.GetType().Name}");
             }
+        }
+
+        private static void PrintAnnotation(StringBuilder sb, TypeExpr? type)
+        {
+            if (type == null) return;
+            sb.Append(" : ");
+            PrintTypeExpr(sb, type);
         }
 
         // A pattern in a place where 'x :: xs' needs parentheses
@@ -150,9 +188,10 @@ namespace AttoML.Core.Parsing
             {
                 case PWildcard: sb.Append('_'); break;
                 case PVar pv: sb.Append(pv.Name); break;
-                case PInt pi: sb.Append(pi.Value); break;
-                case PFloat pf: sb.Append(pf.Value); break;
-                case PString ps: sb.Append('"').Append(ps.Value).Append('"'); break;
+                case PInt pi: sb.Append(Text(pi.Value)); break;
+                case PFloat pf: sb.Append(Text(pf.Value)); break;
+                case PIntInf pii: sb.Append(Text(pii.Value)); break;
+                case PString ps: sb.Append(Text(ps.Value)); break;
                 case PBool pb: sb.Append(pb.Value ? "true" : "false"); break;
                 case PUnit: sb.Append("()"); break;
                 case PTuple pt:
@@ -270,7 +309,7 @@ namespace AttoML.Core.Parsing
                     {
                         if (i > 0) sb.Append(", ");
                         var b = st.Bindings[i];
-                        sb.Append("let ").Append(b.Name);
+                        sb.Append("val ").Append(b.Name);
                         if (b.TypeAnn != null)
                         {
                             sb.Append(" : ");
@@ -280,6 +319,14 @@ namespace AttoML.Core.Parsing
                         PrintExpr(sb, b.Expr);
                     }
                     sb.Append('}');
+                    break;
+                case FunGroupDecl group:
+                    PrintSeparated(sb, group.Functions, " and ", b =>
+                    {
+                        var fun = (Fun)b.Expr;
+                        sb.Append("fun ").Append(b.Name).Append(' ').Append(fun.Param).Append(" = ");
+                        PrintExpr(sb, fun.Body);
+                    });
                     break;
                 case ExprDecl ed:
                     PrintExpr(sb, ed.Expr);

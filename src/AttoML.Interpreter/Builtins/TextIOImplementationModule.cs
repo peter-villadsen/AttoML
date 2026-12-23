@@ -21,6 +21,17 @@ namespace AttoML.Interpreter.Builtins
         private const int STDOUT_ID = -2;
         private const int STDERR_ID = -3;
 
+        /// <summary>
+        /// Closes all files, so that programs that forget to do so do not lose what they have written.
+        /// </summary>
+        public static void CloseAll()
+        {
+            foreach (var writer in _outputStreams.Values) writer.Dispose();
+            foreach (var reader in _inputStreams.Values) reader.Dispose();
+            _outputStreams.Clear();
+            _inputStreams.Clear();
+        }
+
         public static ModuleVal Build()
         {
             var m = new Dictionary<string, Value>();

@@ -9,13 +9,13 @@ namespace AttoML.Core
 {
     public sealed class Frontend
     {
-        public TypeEnv BaseTypeEnv { get; } = new TypeEnv();
+        public TypeEnv BaseTypeEnv { get; private set; } = new TypeEnv();
 
         // Signatures declared so far, so that later inputs can use them
-        private readonly System.Collections.Generic.Dictionary<string, SignatureInfo> _signatures = new();
+        private System.Collections.Generic.Dictionary<string, SignatureInfo> _signatures = new();
 
         // The constructors of the datatypes declared so far, with their types
-        private readonly System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(string Name, Scheme Scheme)>> _datatypes = new();
+        private System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(string Name, Scheme Scheme)>> _datatypes = new();
         private int _replacedTypes;
 
         public Frontend()
@@ -40,13 +40,21 @@ namespace AttoML.Core
             BaseTypeEnv.Add("Base.mul", new Types.Scheme(new[] { n3 }, Fun2(n3, n3, n3)));
             var n4 = new Types.TVar(Types.TypeKind.Numeric);
             BaseTypeEnv.Add("Base.div", new Types.Scheme(new[] { n4 }, Fun2(n4, n4, n4)));
-            // Integer division and modulus (monomorphic int)
-            BaseTypeEnv.Add("Base.idiv", new Types.Scheme(System.Array.Empty<Types.TVar>(), Fun2(intT, intT, intT)));
-            BaseTypeEnv.Add("Base.mod", new Types.Scheme(System.Array.Empty<Types.TVar>(), Fun2(intT, intT, intT)));
+            var n5 = new Types.TVar(Types.TypeKind.Numeric);
+            BaseTypeEnv.Add("Base.neg", new Types.Scheme(new[] { n5 }, new Types.TFun(n5, n5)));
+            // Integer division and modulus, on int and intinf
+            foreach (var name in new[] { "Base.idiv", "Base.mod" })
+            {
+                var integral = new Types.TVar(Types.TypeKind.Integral);
+                BaseTypeEnv.Add(name, new Types.Scheme(new[] { integral }, Fun2(integral, integral, integral)));
+            }
             var eqa = new Types.TVar(Types.TypeKind.Equality);
             BaseTypeEnv.Add("Base.eq",  new Types.Scheme(new[] { eqa }, Fun2(eqa, eqa, boolT)));
-            var lta = new Types.TVar(Types.TypeKind.Numeric);
-            BaseTypeEnv.Add("Base.lt",  new Types.Scheme(new[] { lta }, Fun2(lta, lta, boolT)));
+            foreach (var name in new[] { "Base.lt", "Base.le", "Base.gt", "Base.ge" })
+            {
+                var ordered = new Types.TVar(Types.TypeKind.Ordered);
+                BaseTypeEnv.Add(name, new Types.Scheme(new[] { ordered }, Fun2(ordered, ordered, boolT)));
+            }
             BaseTypeEnv.Add("Base.and", new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(boolT, boolT, boolT)));
             BaseTypeEnv.Add("Base.or",  new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(boolT, boolT, boolT)));
             BaseTypeEnv.Add("Base.not", new Types.Scheme(Array.Empty<Types.TVar>(), new Types.TFun(boolT, boolT)));
@@ -244,12 +252,7 @@ namespace AttoML.Core
             // Do not pre-register module-specific functions like SymCalc.* in the base env.
             // Their types are inferred from the prelude modules during compilation.
 
-            // Built-in exception constructors
-            // Fail : string -> exn
-            BaseTypeEnv.Add("Fail", new Types.Scheme(Array.Empty<Types.TVar>(), new Types.TFun(strT, exnT)));
-            // Div : exn; Domain : exn
-            BaseTypeEnv.Add("Div", new Types.Scheme(Array.Empty<Types.TVar>(), exnT));
-            BaseTypeEnv.Add("Domain", new Types.Scheme(Array.Empty<Types.TVar>(), exnT));
+            // The built-in exceptions are declared in Prelude/Basis.atto.
 
             BaseTypeEnv.Add("not", new Types.Scheme(Array.Empty<Types.TVar>(), new Types.TFun(boolT, boolT)));
 
@@ -269,14 +272,40 @@ namespace AttoML.Core
             BaseTypeEnv.Add("tail", new Types.Scheme(new[] { a2 }, new Types.TFun(new Types.TList(a2), new Types.TList(a2))));
             BaseTypeEnv.Add("hd", new Types.Scheme(new[] { a2 }, new Types.TFun(new Types.TList(a2), a2)));
             BaseTypeEnv.Add("tl", new Types.Scheme(new[] { a2 }, new Types.TFun(new Types.TList(a2), new Types.TList(a2))));
+
+            // What operators mean does not change if a program defines, for example, its own List.append
+            foreach (var name in BaseTypeEnv.Names.Where(n => n.StartsWith("Base.") || n is "List.append" or "List.cons" or "String.concat").ToList())
+            {
+                if (BaseTypeEnv.TryGet(name, out var scheme)) BaseTypeEnv.Add(TypeInference.OperatorName(name), scheme);
+            }
+        }
+
+        /// <summary>Parses a whole source text into declarations and an optional final expression.</summary>
+        public static (System.Collections.Generic.List<Parsing.ModuleDecl> decls, Expr? expr) Parse(string source) =>
+            new Parser(new Lexer.Lexer(source).Lex()).ParseCompilationUnit();
+
+        /// <summary>Remembers all declarations made so far. Calling the result goes back to them, for example after an error.</summary>
+        public Action Snapshot()
+        {
+            var (types, signatures, datatypes) = (BaseTypeEnv.Clone(), new System.Collections.Generic.Dictionary<string, SignatureInfo>(_signatures), new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(string, Scheme)>>(_datatypes));
+            return () => (BaseTypeEnv, _signatures, _datatypes) = (types, signatures, datatypes);
         }
 
         public (System.Collections.Generic.List<Parsing.ModuleDecl> decls, ModuleSystem modules, Expr? expr, Types.Type? exprType) Compile(string source)
         {
-            var lex = new Lexer.Lexer(source);
-            var tokens = lex.Lex().ToList();
-            var parser = new Parser(tokens);
-            var (decls, expr) = parser.ParseCompilationUnit();
+            try
+            {
+                return CompileUnguarded(source);
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                throw new ParseException("The program is nested too deeply");
+            }
+        }
+
+        private (System.Collections.Generic.List<Parsing.ModuleDecl> decls, ModuleSystem modules, Expr? expr, Types.Type? exprType) CompileUnguarded(string source)
+        {
+            var (decls, expr) = Parse(source);
             var ti = new TypeInference();
             var modules = new ModuleSystem();
             foreach (var sig in _signatures.Values) modules.Signatures[sig.Name] = sig;
@@ -394,12 +423,22 @@ namespace AttoML.Core
         /// </summary>
         public System.Collections.Generic.List<(string Name, Types.Type Type)> InferTopVals(ModuleSystem modules, System.Collections.Generic.List<Parsing.ModuleDecl> decls)
         {
-            var tenv = BaseTypeEnv.Clone();
-            ModuleSystem.ApplyOpens(tenv, decls);
-            var results = InferValDecls(new TypeInference(), tenv, decls);
+            var results = InferTopLevel(decls);
             foreach (var (name, scheme) in results) BaseTypeEnv.Add(name, scheme);
             if (results.Count > 0) BaseTypeEnv.Add("it", results[^1].Scheme);
             return results.Select(r => (r.Name, r.Scheme.Type)).ToList();
+        }
+
+        /// <summary>
+        /// Infers top-level declarations and expressions (named "it") that have been compiled already.
+        /// Has one result for each value that Evaluator.EvalTopLevel yields. Later compilations do not see
+        /// the names until they are added to BaseTypeEnv.
+        /// </summary>
+        public System.Collections.Generic.List<(string Name, Scheme Scheme)> InferTopLevel(System.Collections.Generic.List<Parsing.ModuleDecl> decls)
+        {
+            var tenv = BaseTypeEnv.Clone();
+            ModuleSystem.ApplyOpens(tenv, decls);
+            return InferValDecls(new TypeInference(), tenv, decls);
         }
 
         // Infers val declarations and expressions in order, adding each to the environment for the ones that follow
@@ -408,6 +447,20 @@ namespace AttoML.Core
             var results = new System.Collections.Generic.List<(string, Scheme)>();
             foreach (var d in decls)
             {
+                if (d is FunGroupDecl group)
+                {
+                    var schemes = new System.Collections.Generic.Dictionary<string, Scheme>();
+                    foreach (var part in BindingGroups.Order(group.Functions.Select(b => (b.Name, b.Expr, b.TypeAnn)).ToList()))
+                    {
+                        foreach (var ((name, _, _), type) in part.Zip(ti.InferBindings(tenv, part, recursive: true)))
+                        {
+                            schemes[name] = type;
+                            tenv.Add(name, type);
+                        }
+                    }
+                    results.AddRange(group.Functions.Select(b => (b.Name, schemes[b.Name])));
+                    continue;
+                }
                 (string Name, Expr Expr, TypeExpr? TypeAnn) binding;
                 if (d is ValDecl vd) binding = (vd.Name, vd.Expr, vd.TypeAnn);
                 else if (d is ExprDecl ed) binding = ("it", ed.Expr, null);

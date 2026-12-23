@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using AttoML.Core.Lexer;
 
 namespace AttoML.Core.Parsing
@@ -22,7 +23,42 @@ namespace AttoML.Core.Parsing
         private TokenKind Kind => Peek().Kind;
         private Token Next() => _tokens[_pos++];
         private bool Match(TokenKind kind) { if (Kind == kind) { _pos++; return true; } return false; }
-        private Token Expect(TokenKind kind) { var t = Next(); if (t.Kind != kind) throw new ParseException(kind.ToString(), t.Kind.ToString()); return t; }
+        private Token Expect(TokenKind kind)
+        {
+            if (Kind != kind) throw Error($"Expected {Describe(kind)} but got {Found}");
+            return Next();
+        }
+
+        // An error at the current token
+        private ParseException Error(string message) => new(message) { Position = Peek().Position, AtEnd = Kind == TokenKind.EOF };
+
+        private string Found => Peek() switch
+        {
+            { Kind: TokenKind.EOF } => "end of input",
+            { Kind: TokenKind.StringLiteral } => "a string",
+            var t => $"'{t.Text}'"
+        };
+
+        private static string Describe(TokenKind kind) => kind switch
+        {
+            TokenKind.Identifier => "a name",
+            TokenKind.Equals => "'='",
+            TokenKind.Colon => "':'",
+            TokenKind.Quote => "a type variable",
+            TokenKind.LParen => "'('",
+            TokenKind.RParen => "')'",
+            TokenKind.LBracket => "'['",
+            TokenKind.RBracket => "']'",
+            TokenKind.LBrace => "'{'",
+            TokenKind.RBrace => "'}'",
+            _ => $"'{kind.ToString().ToLowerInvariant()}'"
+        };
+
+        private static T At<T>(int position, T expr) where T : Expr
+        {
+            if (expr is not UnitLit && expr.Position < 0) expr.Position = position; // UnitLit is shared
+            return expr;
+        }
 
         // Helper to accept either -> or => for backward compatibility
         private void ExpectArrow()
@@ -33,7 +69,7 @@ namespace AttoML.Core.Parsing
             }
             else
             {
-                throw new ParseException($"Expected '->' or '=>' but got {Kind}");
+                throw Error($"Expected '->' or '=>' but got {Found}");
             }
         }
 
@@ -66,7 +102,7 @@ namespace AttoML.Core.Parsing
                 return text;
             }
             var contextMsg = string.IsNullOrEmpty(context) ? "" : $" in {context}";
-            throw new ParseException($"Expected identifier{contextMsg}, got {Kind}");
+            throw Error($"Expected identifier{contextMsg}, got {Found}");
         }
 
         /// <summary>
@@ -106,14 +142,14 @@ namespace AttoML.Core.Parsing
                 }
                 else if (IsTopLevelFunDecl())
                 {
-                    modules.Add(ParseTopLevelFunDecl());
+                    modules.Add(ParseTopLevelFunDecls());
                 }
                 else
                 {
                     modules.Add(new ExprDecl(ParseExpr()));
                 }
             }
-            int last = modules.FindLastIndex(d => d is ValDecl or ExprDecl);
+            int last = modules.FindLastIndex(d => d is ValDecl or FunGroupDecl or ExprDecl);
             if (last >= 0 && modules[last] is ExprDecl final)
             {
                 modules.RemoveAt(last);
@@ -131,64 +167,78 @@ namespace AttoML.Core.Parsing
             if (t1.Kind != TokenKind.Identifier) return false; // function name
             var t2 = Peek(2);
             if (t2.Kind == TokenKind.Arrow) return false; // anonymous function
-            // Require that a parameter-like token follows function name
-            // Accept identifier, bindable keyword, or '(' starting a tuple pattern
-            if (t2.Kind != TokenKind.Identifier && t2.Kind != TokenKind.LParen && !IsBindableKeyword(t2.Kind))
-                return false;
+            // Require that a parameter follows the function name
+            return t2.Kind == TokenKind.Identifier || IsBindableKeyword(t2.Kind) || IsStructuredPatternStart(t2.Kind);
+        }
+
+        private static bool IsStructuredPatternStart(TokenKind kind) => kind is TokenKind.LParen or TokenKind.LBracket or TokenKind.LBrace;
+
+        // fun f p1 p2 ... = body [and fun g ... = body]*
+        private ModuleDecl ParseTopLevelFunDecls()
+        {
+            var functions = new List<Binding>();
+            do
+            {
+                Expect(TokenKind.Fun);
+                var name = Expect(TokenKind.Identifier).Text;
+                if (functions.Exists(b => b.Name == name)) throw Error($"Function '{name}' is defined twice in the same group");
+                var parameters = ParseParameters(name);
+                Expect(TokenKind.Equals);
+                functions.Add(new Binding(name, null, Curry(parameters, ParseExpr())));
+            } while (MatchAndFun());
+            if (functions.Count > 1) return new FunGroupDecl(functions);
+
+            // val name = let rec name p1 = fun p2 -> ... -> body in name
+            var (single, fun) = (functions[0].Name, (Fun)functions[0].Expr);
+            return new ValDecl(single, null, At(fun.Position, new LetRec(single, fun.Param, null, fun.Body, new Var(single))));
+        }
+
+        // 'and' is otherwise an operator, but no operand can start with 'fun'
+        private bool IsAndFun => Kind == TokenKind.Identifier && Peek().Text == "and" && Peek(1).Kind == TokenKind.Fun;
+
+        private bool MatchAndFun()
+        {
+            if (!IsAndFun) return false;
+            Next();
             return true;
         }
 
-        private ValDecl ParseTopLevelFunDecl()
-        {
-            // fun name p1 p2 ... = body  ==>  val name = let rec name p1 = fun p2 -> ... -> body in name
-            // where each pi can be an identifier or a tuple pattern in parentheses.
-            Expect(TokenKind.Fun);
-            var name = Expect(TokenKind.Identifier).Text;
-            var idParams = new List<string>();
-            var patParams = new List<Pattern?>(); // parallel list; null when identifier
+        private bool IsParameterStart => IsIdentifierOrBindable() || IsStructuredPatternStart(Kind);
 
-            bool sawAnyParam = false;
-            while (IsIdentifierOrBindable() || Kind == TokenKind.LParen)
+        // A parameter is a name, or a pattern: (a, b), (), [x], {x = a}
+        private (string Name, Pattern? Pattern) ParseParameter() => IsIdentifierOrBindable()
+            ? (ExpectIdentifierOrBindable("function parameter"), null)
+            : ("__arg", ParseAtomicPattern());
+
+        private List<(string Name, Pattern? Pattern)> ParseParameters(string function)
+        {
+            if (!IsParameterStart) throw Error($"Expected at least one parameter after function name '{function}', got {Found}");
+            var parameters = new List<(string Name, Pattern? Pattern)>();
+            var names = new HashSet<string>();
+            while (IsParameterStart)
             {
-                sawAnyParam = true;
-                if (IsIdentifierOrBindable())
+                var start = Peek().Position;
+                var parameter = ParseParameter();
+                foreach (var name in parameter.Pattern?.Names() ?? new[] { parameter.Name })
                 {
-                    var p = ExpectIdentifierOrBindable("function parameter");
-                    idParams.Add(p);
-                    patParams.Add(null);
+                    if (name != "_" && !names.Add(name)) throw new ParseException($"Parameter '{name}' of function '{function}' is defined twice") { Position = start };
                 }
-                else
-                {
-                    // tuple or parenthesized pattern
-                    var pat = ParseParenOrTuplePattern();
-                    idParams.Add("__arg");
-                    patParams.Add(pat);
-                }
+                parameters.Add(parameter);
             }
-            if (!sawAnyParam)
+            return parameters;
+        }
+
+        // fun p1 -> fun p2 -> ... -> body, where a pattern becomes fun __arg -> match __arg with pattern -> ...
+        private static Fun Curry(List<(string Name, Pattern? Pattern)> parameters, Expr body)
+        {
+            for (int i = parameters.Count - 1; i >= 0; i--)
             {
-                throw new ParseException("Expected at least one parameter after function name");
+                var (name, pattern) = parameters[i];
+                var start = body.Position;
+                if (pattern != null) body = At(start, new Match(At(start, new Var(name)), new List<(Pattern, Expr?, Expr)> { (pattern, null, body) }));
+                body = At(start, new Fun(name, body));
             }
-            Expect(TokenKind.Equals);
-            var body = ParseExpr();
-            Expr desugared = body;
-            for (int i = idParams.Count - 1; i >= 0; i--)
-            {
-                var pname = idParams[i];
-                var ppat = patParams[i];
-                if (ppat == null)
-                {
-                    desugared = new Fun(pname, desugared);
-                }
-                else
-                {
-                    // fun __arg -> match __arg with ppat -> desugared
-                    var match = new Match(new Var(pname), new List<(Pattern, Expr?, Expr)> { (ppat, null, desugared) });
-                    desugared = new Fun(pname, match);
-                }
-            }
-            var outer = (Fun)desugared;
-            return new ValDecl(name, null, new LetRec(name, outer.Param, null, outer.Body, new Var(name)));
+            return (Fun)body;
         }
 
         private ValDecl ParseTopValDecl()
@@ -207,73 +257,54 @@ namespace AttoML.Core.Parsing
 
         public Expr ParseExpr()
         {
-            if (Kind == TokenKind.Let)
-                return ParseLetOrLetRec();
-            if (Kind == TokenKind.If)
-                return ParseIfThenElse();
-            if (Kind == TokenKind.Fun)
-                return ParseFun();
-            if (Kind == TokenKind.Fn)
-                return ParseFn();
-            if (Kind == TokenKind.Match)
-                return ParseMatch();
-            if (Kind == TokenKind.Raise)
-                return ParseRaise();
-            return ParseApp();
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            return At(Peek().Position, Kind switch
+            {
+                TokenKind.Let => ParseLetOrLetRec(),
+                TokenKind.If => ParseIfThenElse(),
+                TokenKind.Fun or TokenKind.Fn => ParseAnonymousFunction(),
+                TokenKind.Match => ParseMatch(),
+                TokenKind.Raise => ParseRaise(),
+                _ => ParseApp()
+            });
         }
 
         private Expr ParseLetOrLetRec()
         {
             Expect(TokenKind.Let);
             bool isRec = Match(TokenKind.Rec);
-            // Support pattern destructuring in non-recursive let via desugaring
-            string? name = null;
-            Pattern? pat = null;
-            if (Kind == TokenKind.LParen)
+            // let (a, b) = e in body, and the same for [a, b] and {x = a}
+            if (!isRec && IsStructuredPatternStart(Kind))
             {
-                pat = ParseParenOrTuplePattern();
+                var pattern = ParseAtomicPattern();
+                var (annotation, value, rest) = ParseLetRemainder();
+                // let __tmp = value in match __tmp with pattern -> rest
+                var match = At(rest.Position, new Match(new Var("__tmp"), new List<(Pattern, Expr?, Expr)> { (pattern, null, rest) }));
+                return new Let("__tmp", annotation, value, match);
             }
-            else
+
+            var name = ExpectIdentifierOrBindable("let binding name");
+            if (!isRec && !IsParameterStart)
             {
-                name = ExpectIdentifierOrBindable("let binding name");
+                var (annotation, value, rest) = ParseLetRemainder();
+                return new Let(name, annotation, value, rest);
             }
-            if (isRec)
-            {
-                var param = ExpectIdentifierOrBindable("let rec parameter");
-                TypeExpr? texpr = null;
-                if (Match(TokenKind.Colon))
-                {
-                    texpr = ParseTypeExpr();
-                }
-                Expect(TokenKind.Equals);
-                var body = ParseExpr();
-                Expect(TokenKind.In);
-                var inBody = ParseExpr();
-                return new LetRec(name, param, texpr, body, inBody);
-            }
-            else
-            {
-                TypeExpr? texpr = null;
-                if (Match(TokenKind.Colon))
-                {
-                    texpr = ParseTypeExpr();
-                }
-                Expect(TokenKind.Equals);
-                var e1 = ParseExpr();
-                Expect(TokenKind.In);
-                var e2 = ParseExpr();
-                if (pat != null)
-                {
-                    // let (pat) = e1 in e2  ==>  let __tmp = e1 in match __tmp with pat -> e2
-                    var tmp = "__tmp";
-                    var match = new Match(new Var(tmp), new List<(Pattern, Expr?, Expr)> { (pat, null, e2) });
-                    return new Let(tmp, null, e1, match);
-                }
-                else
-                {
-                    return new Let(name!, texpr, e1, e2);
-                }
-            }
+
+            // let [rec] f p1 p2 ... = body in rest
+            var parameters = ParseParameters(name);
+            var (type, body, inBody) = ParseLetRemainder();
+            var fun = Curry(parameters, body);
+            return isRec ? new LetRec(name, fun.Param, type, fun.Body, inBody) : new Let(name, type, fun, inBody);
+        }
+
+        // [: type] = value in body
+        private (TypeExpr? Type, Expr Value, Expr Body) ParseLetRemainder()
+        {
+            var type = Match(TokenKind.Colon) ? ParseTypeExpr() : null;
+            Expect(TokenKind.Equals);
+            var value = ParseExpr();
+            Expect(TokenKind.In);
+            return (type, value, ParseExpr());
         }
 
         private Expr ParseIfThenElse()
@@ -287,56 +318,14 @@ namespace AttoML.Core.Parsing
             return new IfThenElse(cond, thenE, elseE);
         }
 
-        private Expr ParseFun()
+        // fun p -> body, or fn p => body
+        private Expr ParseAnonymousFunction()
         {
-            Expect(TokenKind.Fun);
-            if (IsIdentifierOrBindable())
-            {
-                var param = ExpectIdentifierOrBindable("fun parameter");
-                ExpectArrow();
-                var body = ParseExpr();
-                return new Fun(param, body);
-            }
-            else if (Kind == TokenKind.LParen)
-            {
-                // Desugar fun (pat) -> body into fun __arg -> match __arg with pat -> body
-                var pat = ParseParenOrTuplePattern();
-                ExpectArrow();
-                var body = ParseExpr();
-                var argName = "__arg";
-                var match = new Match(new Var(argName), new List<(Pattern, Expr?, Expr)> { (pat, null, body) });
-                return new Fun(argName, match);
-            }
-            else
-            {
-                throw new ParseException("Expected parameter after 'fun'");
-            }
-        }
-
-        private Expr ParseFn()
-        {
-            Expect(TokenKind.Fn);
-            if (Kind == TokenKind.Identifier)
-            {
-                var param = Expect(TokenKind.Identifier).Text;
-                ExpectArrow();
-                var body = ParseExpr();
-                return new Fun(param, body);
-            }
-            else if (Kind == TokenKind.LParen)
-            {
-                // Desugar fn (pat) => body into fn __arg => match __arg with pat -> body
-                var pat = ParseParenOrTuplePattern();
-                ExpectArrow();
-                var body = ParseExpr();
-                var argName = "__arg";
-                var match = new Match(new Var(argName), new List<(Pattern, Expr?, Expr)> { (pat, null, body) });
-                return new Fun(argName, match);
-            }
-            else
-            {
-                throw new ParseException("Expected parameter after 'fn'");
-            }
+            Next();
+            if (!IsParameterStart) throw Error($"Expected a parameter for the function, got {Found}");
+            var parameter = ParseParameter();
+            ExpectArrow();
+            return Curry(new List<(string, Pattern?)> { parameter }, ParseExpr());
         }
 
         // Binary operators from loosest to tightest. Application binds tighter than all of them,
@@ -376,6 +365,7 @@ namespace AttoML.Core.Parsing
                 case TokenKind.Star:
                 case TokenKind.Slash: return Precedence.Multiplicative;
                 case TokenKind.Identifier:
+                    if (IsAndFun) return Precedence.None;
                     return Peek().Text switch
                     {
                         "or" => Precedence.OrElse,
@@ -390,6 +380,7 @@ namespace AttoML.Core.Parsing
         // Precedence climbing: parses operators binding at least as tightly as 'min'
         private Expr ParseBinary(Precedence min)
         {
+            int start = Peek().Position;
             var left = ParseApplication();
             while (true)
             {
@@ -398,22 +389,31 @@ namespace AttoML.Core.Parsing
                 var op = Next();
                 // '::' and '@' associate to the right, everything else to the left
                 var right = ParseBinary(prec == Precedence.Cons ? prec : prec + 1);
-                left = MakeBinary(op, left, right);
+                left = At(start, MakeBinary(op, left, right));
             }
         }
 
         private Expr ParseApplication()
         {
+            int start = Peek().Position;
+            // A minus sign here comes before an operand; the operator never gets here. '-f x' is '-(f x)'.
+            if (Kind == TokenKind.Minus && Peek(1).Kind is not (TokenKind.IntLiteral or TokenKind.FloatLiteral or TokenKind.IntInfLiteral))
+            {
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+                Next();
+                return At(start, new App(Operator("Base", "neg"), ParseApplication()));
+            }
             var expr = ParseAtom();
             while (!ShouldStopParsing() && OperatorPrecedence() == Precedence.None)
             {
-                expr = new App(expr, ParseAtom());
+                expr = At(start, new App(expr, ParseAtom()));
             }
             return expr;
         }
 
         private bool ShouldStopParsing()
         {
+            if (IsAndFun) return true;
             if (Kind == TokenKind.RParen || Kind == TokenKind.RBracket || Kind == TokenKind.EOF ||
                 Kind == TokenKind.In || Kind == TokenKind.Then || Kind == TokenKind.Else ||
                 Kind == TokenKind.RBrace || Kind == TokenKind.With || Kind == TokenKind.End ||
@@ -433,47 +433,80 @@ namespace AttoML.Core.Parsing
             return false;
         }
 
+        private static Qualify Operator(string module, string name) => new(module, name, isOperator: true);
+
         // Operators are rewritten to calls of builtin functions, see docs/Operators.md
         private static Expr MakeBinary(Token op, Expr left, Expr right)
         {
-            static Expr Call(string module, string name, Expr a, Expr b) => new App(new App(new Qualify(module, name), a), b);
-            static Expr Base(string name, Expr a, Expr b) => Call("Base", name, a, b);
+            Expr Call(string module, string name) => new App(At(left.Position, new App(At(op.Position, Operator(module, name)), left)), right);
+            Expr Base(string name) => Call("Base", name);
 
             switch (op.Kind)
             {
                 case TokenKind.OrElse: return new IfThenElse(left, new BoolLit(true), right);
                 case TokenKind.AndThen: return new IfThenElse(left, right, new BoolLit(false));
                 case TokenKind.Equals:
-                case TokenKind.EqEq: return Base("eq", left, right);
+                case TokenKind.EqEq: return Base("eq");
                 case TokenKind.NotEqual:
-                case TokenKind.BangEq: return new App(new Qualify("Base", "not"), Base("eq", left, right));
-                case TokenKind.LessThan: return Base("lt", left, right);
-                case TokenKind.GreaterThan: return Base("lt", right, left);
-                case TokenKind.LessEqual: return Base("or", Base("lt", left, right), Base("eq", left, right));
-                case TokenKind.GreaterEqual: return Base("or", Base("lt", right, left), Base("eq", left, right));
+                case TokenKind.BangEq: return new App(Operator("Base", "not"), At(left.Position, Base("eq")));
+                case TokenKind.LessThan: return Base("lt");
+                case TokenKind.GreaterThan: return Base("gt");
+                case TokenKind.LessEqual: return Base("le");
+                case TokenKind.GreaterEqual: return Base("ge");
                 case TokenKind.Pipe: return new App(right, left);
-                case TokenKind.At: return Call("List", "append", left, right);
-                case TokenKind.ColonColon: return Call("List", "cons", left, right);
-                case TokenKind.Caret: return Call("String", "concat", left, right);
-                case TokenKind.Plus: return Base("add", left, right);
-                case TokenKind.Minus: return Base("sub", left, right);
-                case TokenKind.Star: return Base("mul", left, right);
-                case TokenKind.Slash: return Base("div", left, right);
-                case TokenKind.Identifier: return Base(op.Text == "div" ? "idiv" : op.Text, left, right); // and, or, div, mod
-                default: throw new ParseException($"Unknown operator {op.Kind}");
+                case TokenKind.At: return Call("List", "append");
+                case TokenKind.ColonColon: return Call("List", "cons");
+                case TokenKind.Caret: return Call("String", "concat");
+                case TokenKind.Plus: return Base("add");
+                case TokenKind.Minus: return Base("sub");
+                case TokenKind.Star: return Base("mul");
+                case TokenKind.Slash: return Base("div");
+                case TokenKind.Identifier: return Base(op.Text == "div" ? "idiv" : op.Text); // and, or, div, mod
+                default: throw new NotSupportedException($"Unknown operator {op.Kind}");
             }
         }
 
-        private Expr ParseAtom()
+        private Expr ParseAtom() => At(Peek().Position, ParseAtomWithoutPosition());
+
+        // Numbers are parsed together with a minus sign, because the smallest int has no positive counterpart
+        private bool IsNumberStart => Kind is TokenKind.IntLiteral or TokenKind.FloatLiteral or TokenKind.IntInfLiteral
+            || Kind == TokenKind.Minus && Peek(1).Kind is TokenKind.IntLiteral or TokenKind.FloatLiteral or TokenKind.IntInfLiteral;
+
+        private int ParseInt()
         {
+            var text = ParseSign() + Peek().Text;
+            if (!int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
+                throw Error($"{text} is too large for an int. Write {text}I for an intinf");
+            Next();
+            return value;
+        }
+
+        private double ParseFloat()
+        {
+            var text = ParseSign() + Peek().Text;
+            var value = double.Parse(text, CultureInfo.InvariantCulture);
+            if (double.IsInfinity(value)) throw Error($"{text} is too large for a float");
+            Next();
+            return value;
+        }
+
+        private BigInteger ParseIntInf() => BigInteger.Parse(ParseSign() + Next().Text, CultureInfo.InvariantCulture);
+
+        private string ParseSign() => Match(TokenKind.Minus) ? "-" : "";
+
+        private Expr ParseAtomWithoutPosition()
+        {
+            if (IsNumberStart)
+            {
+                return Peek(Kind == TokenKind.Minus ? 1 : 0).Kind switch
+                {
+                    TokenKind.IntLiteral => new IntLit(ParseInt()),
+                    TokenKind.FloatLiteral => new FloatLit(ParseFloat()),
+                    _ => new IntInfLit(ParseIntInf())
+                };
+            }
             switch (Kind)
             {
-                case TokenKind.IntLiteral:
-                    return new IntLit(int.Parse(Next().Text, CultureInfo.InvariantCulture));
-                case TokenKind.FloatLiteral:
-                    return new FloatLit(double.Parse(Next().Text, CultureInfo.InvariantCulture));
-                case TokenKind.IntInfLiteral:
-                    return new IntInfLit(BigInteger.Parse(Next().Text, CultureInfo.InvariantCulture));
                 case TokenKind.StringLiteral:
                     return new StringLit(Next().Text);
                 case TokenKind.BoolLiteral:
@@ -489,16 +522,6 @@ namespace AttoML.Core.Parsing
                         return new Qualify(id, member);
                     }
                     return new Var(id);
-                case TokenKind.Minus:
-                    // Negative literal. Binary minus never gets here: it follows an operand.
-                    Next();
-                    return Kind switch
-                    {
-                        TokenKind.IntLiteral => new IntLit(int.Parse("-" + Next().Text, CultureInfo.InvariantCulture)),
-                        TokenKind.FloatLiteral => new FloatLit(double.Parse("-" + Next().Text, CultureInfo.InvariantCulture)),
-                        TokenKind.IntInfLiteral => new IntInfLit(BigInteger.Parse("-" + Next().Text, CultureInfo.InvariantCulture)),
-                        _ => throw new ParseException($"Expected a number after unary '-', got {Kind}")
-                    };
                 case TokenKind.LParen:
                     return ParseParenOrTuple();
                 case TokenKind.LBracket:
@@ -518,7 +541,7 @@ namespace AttoML.Core.Parsing
                         }
                         return new Var(keywordText);
                     }
-                    throw new ParseException($"Unexpected token {Kind}");
+                    throw Error($"Unexpected {Found}");
             }
         }
 
@@ -546,7 +569,7 @@ namespace AttoML.Core.Parsing
                 // Must be followed by 'end'
                 if (Kind != TokenKind.End)
                 {
-                    throw new ParseException($"Expected 'end' or '|' after match case, got {Kind}");
+                    throw Error($"Expected 'end' or '|' after match case, got {Found}");
                 }
             }
             Expect(TokenKind.End);
@@ -608,14 +631,25 @@ namespace AttoML.Core.Parsing
 
         private Pattern ParseAtomicPattern()
         {
+            int start = Peek().Position;
+            var pattern = ParseAtomicPatternWithoutPosition();
+            if (pattern is not (PWildcard or PUnit)) pattern.Position = start; // those two are shared
+            return pattern;
+        }
+
+        private Pattern ParseAtomicPatternWithoutPosition()
+        {
+            if (IsNumberStart)
+            {
+                return Peek(Kind == TokenKind.Minus ? 1 : 0).Kind switch
+                {
+                    TokenKind.IntLiteral => new PInt(ParseInt()),
+                    TokenKind.FloatLiteral => new PFloat(ParseFloat()),
+                    _ => new PIntInf(ParseIntInf())
+                };
+            }
             switch (Kind)
             {
-                case TokenKind.IntLiteral:
-                    return new PInt(int.Parse(Next().Text, CultureInfo.InvariantCulture));
-                case TokenKind.FloatLiteral:
-                    return new PFloat(double.Parse(Next().Text, CultureInfo.InvariantCulture));
-                case TokenKind.IntInfLiteral:
-                    return new PIntInf(BigInteger.Parse(Next().Text, CultureInfo.InvariantCulture));
                 case TokenKind.StringLiteral:
                     return new PString(Next().Text);
                 case TokenKind.BoolLiteral:
@@ -648,7 +682,7 @@ namespace AttoML.Core.Parsing
                     if (module != null || (name.Length > 0 && char.IsUpper(name[0])))
                     {
                         Pattern? payload = null;
-                        if (IsPatternStart(Kind))
+                        if (IsNumberStart || IsPatternStart(Kind))
                         {
                             // Binds tighter than '::', as in expressions: 'Some x :: rest' is '(Some x) :: rest'
                             payload = ParseAtomicPattern();
@@ -665,18 +699,19 @@ namespace AttoML.Core.Parsing
                         // Keywords are always lowercase, so they're pattern variables, not constructors
                         return new PVar(keywordText);
                     }
-                    throw new ParseException($"Unexpected token {Kind} in pattern");
+                    throw Error($"Unexpected {Found} in pattern");
             }
         }
 
         private bool IsPatternStart(TokenKind k)
         {
-            return k == TokenKind.Identifier || k == TokenKind.IntLiteral || k == TokenKind.FloatLiteral || k == TokenKind.IntInfLiteral || k == TokenKind.StringLiteral || k == TokenKind.BoolLiteral || k == TokenKind.Unit || k == TokenKind.LParen || k == TokenKind.LBracket || k == TokenKind.LBrace || IsBindableKeyword(k);
+            return k == TokenKind.Identifier || k == TokenKind.StringLiteral || k == TokenKind.BoolLiteral || k == TokenKind.Unit || k == TokenKind.LParen || k == TokenKind.LBracket || k == TokenKind.LBrace || IsBindableKeyword(k);
         }
 
         private Pattern ParseParenOrTuplePattern()
         {
             Expect(TokenKind.LParen);
+            if (Match(TokenKind.RParen)) return PUnit.Instance;
             var items = new List<Pattern>();
             items.Add(ParsePattern());
             while (Match(TokenKind.Comma)) items.Add(ParsePattern());
@@ -776,63 +811,13 @@ namespace AttoML.Core.Parsing
                 }
                 else if (Kind == TokenKind.Fun)
                 {
-                    // fun name p1 p2 ... = body  ==>  desugared to lambda
+                    // fun name p1 p2 ... [: type] = body
                     Expect(TokenKind.Fun);
                     var bn = ExpectIdentifierOrBindable("structure function name");
-                    var idParams = new List<string>();
-                    var patParams = new List<Pattern?>();
-
-                    bool sawAnyParam = false;
-                    while (IsIdentifierOrBindable() || Kind == TokenKind.LParen)
-                    {
-                        sawAnyParam = true;
-                        if (IsIdentifierOrBindable())
-                        {
-                            var p = ExpectIdentifierOrBindable("structure function parameter");
-                            idParams.Add(p);
-                            patParams.Add(null);
-                        }
-                        else
-                        {
-                            var pat = ParseParenOrTuplePattern();
-                            idParams.Add("__arg");
-                            patParams.Add(pat);
-                        }
-                    }
-
-                    if (!sawAnyParam)
-                    {
-                        throw new ParseException($"Expected at least one parameter after function name '{bn}' in structure. Next token: {Kind}");
-                    }
-
-                    // Parse optional type annotation for function
-                    TypeExpr? funTypeAnn = null;
-                    if (Match(TokenKind.Colon))
-                    {
-                        funTypeAnn = ParseTypeExpr();
-                    }
-
+                    var parameters = ParseParameters(bn);
+                    var funTypeAnn = Match(TokenKind.Colon) ? ParseTypeExpr() : null;
                     Expect(TokenKind.Equals);
-                    var body = ParseExpr();
-
-                    // Desugar to nested lambdas
-                    Expr desugared = body;
-                    for (int i = idParams.Count - 1; i >= 0; i--)
-                    {
-                        var pname = idParams[i];
-                        var ppat = patParams[i];
-                        if (ppat == null)
-                        {
-                            desugared = new Fun(pname, desugared);
-                        }
-                        else
-                        {
-                            var match = new Match(new Var(pname), new List<(Pattern, Expr?, Expr)> { (ppat, null, desugared) });
-                            desugared = new Fun(pname, match);
-                        }
-                    }
-
-                    binds.Add(new Binding(bn, funTypeAnn, desugared));
+                    binds.Add(new Binding(bn, funTypeAnn, Curry(parameters, ParseExpr())));
                 }
                 else if (Kind == TokenKind.Let)
                 {
@@ -850,7 +835,7 @@ namespace AttoML.Core.Parsing
                 }
                 else
                 {
-                    throw new ParseException($"Expected val, fun, or let in structure body, but got {Kind}");
+                    throw Error($"Expected val, fun, or let in structure body, but got {Found}");
                 }
                 
                 if (Kind == TokenKind.Comma) Next();
@@ -1020,7 +1005,7 @@ namespace AttoML.Core.Parsing
                     // These keywords indicate we've reached the end of the type expression
                     break;
                 }
-                // CRITICAL FIX: Stop at uppercase identifiers (data constructors, not type constructors)
+                // Stop at uppercase identifiers (data constructors, not type constructors)
                 // Type constructors are lowercase (list, option, map), data constructors are uppercase (Some, None, MYSOME)
                 // This prevents consuming data constructors from subsequent expressions
                 if (ctorName.Length > 0 && char.IsUpper(ctorName[0]))

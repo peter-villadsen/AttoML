@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using AttoML.Interpreter.Runtime;
 
@@ -24,7 +25,7 @@ namespace AttoML.Interpreter.Builtins
                 if (a is IntInfVal iiv)
                 {
                     if (iiv.Value > int.MaxValue || iiv.Value < int.MinValue)
-                        throw new AttoException(new AdtVal("Overflow", null));
+                        throw new AttoException("Overflow");
                     return new IntVal((int)iiv.Value);
                 }
                 throw new Exception("IntInf.toInt requires intinf argument");
@@ -34,7 +35,7 @@ namespace AttoML.Interpreter.Builtins
             m["toString"] = new ClosureVal(a =>
             {
                 if (a is IntInfVal iiv)
-                    return new StringVal(iiv.Value.ToString());
+                    return new StringVal(iiv.Value.ToString(CultureInfo.InvariantCulture));
                 throw new Exception("IntInf.toString requires intinf argument");
             });
 
@@ -42,7 +43,7 @@ namespace AttoML.Interpreter.Builtins
             {
                 if (a is StringVal sv)
                 {
-                    if (BigInteger.TryParse(sv.Value, out var result))
+                    if (BigInteger.TryParse(sv.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result))
                         return new AdtVal("Some", new IntInfVal(result));
                     return new AdtVal("None", null);
                 }
@@ -70,21 +71,13 @@ namespace AttoML.Interpreter.Builtins
 
             m["div"] = Curry2((a,b) => {
                 if (a is IntInfVal aa && b is IntInfVal bb)
-                {
-                    if (bb.Value.IsZero)
-                        throw new AttoException(new AdtVal("Div", null));
-                    return new IntInfVal(aa.Value / bb.Value);
-                }
+                    return new IntInfVal(BaseModule.FloorDiv(aa.Value, bb.Value));
                 throw new Exception("IntInf.div requires intinf arguments");
             });
 
             m["mod"] = Curry2((a,b) => {
                 if (a is IntInfVal aa && b is IntInfVal bb)
-                {
-                    if (bb.Value.IsZero)
-                        throw new AttoException(new AdtVal("Div", null));
-                    return new IntInfVal(aa.Value % bb.Value);
-                }
+                    return new IntInfVal(BaseModule.FloorMod(aa.Value, bb.Value));
                 throw new Exception("IntInf.mod requires intinf arguments");
             });
 
@@ -134,7 +127,7 @@ namespace AttoML.Interpreter.Builtins
                 if (a is IntInfVal aa && b is IntVal bb)
                 {
                     if (bb.Value < 0)
-                        throw new Exception("IntInf.pow exponent must be non-negative");
+                        throw new AttoException("Domain");
                     return new IntInfVal(BigInteger.Pow(aa.Value, bb.Value));
                 }
                 throw new Exception("IntInf.pow requires (intinf, int) arguments");

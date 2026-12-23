@@ -58,30 +58,9 @@ namespace AttoML.Interpreter.Builtins
                 var fn = (ClosureVal)f; var l = (ListVal)lst;
                 return new ListVal(l.Items.Where(x => ((BoolVal)fn.Invoke(x)).Value).ToList());
             });
-            m["head"] = new ClosureVal(lst =>
-            {
-                var l = (ListVal)lst; if (l.Items.Count == 0) throw new Exception("head of empty list");
-                return l.Items[0];
-            });
-            m["tail"] = new ClosureVal(lst =>
-            {
-                var l = (ListVal)lst; if (l.Items.Count == 0) throw new Exception("tail of empty list");
-                return new ListVal(l.Items.Skip(1).ToList());
-            });
-            // hd : 'a list -> 'a (raises Fail "empty list" on empty)
-            m["hd"] = new ClosureVal(lst =>
-            {
-                var l = (ListVal)lst;
-                if (l.Items.Count == 0) throw new AttoException(new AdtVal("Fail", new StringVal("empty list")));
-                return l.Items[0];
-            });
-            // tl : 'a list -> 'a list (raises Fail "empty list" on empty)
-            m["tl"] = new ClosureVal(lst =>
-            {
-                var l = (ListVal)lst;
-                if (l.Items.Count == 0) throw new AttoException(new AdtVal("Fail", new StringVal("empty list")));
-                return new ListVal(l.Items.Skip(1).ToList());
-            });
+            // head, hd : 'a list -> 'a, and tail, tl : 'a list -> 'a list. Raise Fail if the list is empty.
+            m["head"] = m["hd"] = new ClosureVal(lst => NonEmpty(lst).Items[0]);
+            m["tail"] = m["tl"] = new ClosureVal(lst => new ListVal(NonEmpty(lst).Items.Skip(1).ToList()));
             // cons : 'a -> 'a list -> 'a list (prepends element to list)
             m["cons"] = Curry2((x, lst) =>
             {
@@ -92,6 +71,9 @@ namespace AttoML.Interpreter.Builtins
             });
             return new ModuleVal(m);
         }
+
+        private static ListVal NonEmpty(Value list) =>
+            list is ListVal { Items.Count: > 0 } l ? l : throw new AttoException("Fail", "empty list");
 
         private static Value Curry2(Func<Value, Value, Value> f)
         {

@@ -32,8 +32,12 @@ namespace AttoML.Core.Types
         Any,
         /// <summary>''a: types with values that can be compared with '=', so without functions.</summary>
         Equality,
+        /// <summary>'ord: types that can be compared with '&lt;', which are the numbers and string.</summary>
+        Ordered,
         /// <summary>'num: int, float and intinf.</summary>
-        Numeric
+        Numeric,
+        /// <summary>'integral: int and intinf.</summary>
+        Integral
     }
 
     public sealed class TVar : Type
@@ -48,7 +52,9 @@ namespace AttoML.Core.Types
         }
         public override string ToString() => Kind switch
         {
+            TypeKind.Ordered => $"'ord{Id}",
             TypeKind.Numeric => $"'num{Id}",
+            TypeKind.Integral => $"'integral{Id}",
             TypeKind.Equality => $"''a{Id}",
             _ => $"'a{Id}"
         };

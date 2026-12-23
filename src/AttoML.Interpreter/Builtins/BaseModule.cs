@@ -5,122 +5,100 @@ using AttoML.Interpreter.Runtime;
 
 namespace AttoML.Interpreter.Builtins
 {
+    /// <summary>The functions behind the operators, see docs/Operators.md.</summary>
     public static class BaseModule
     {
         public static ModuleVal Build()
         {
             var m = new Dictionary<string, Value>();
-            m["add"] = Curry2(Numeric((x,y) => x + y, (x,y) => x + y));
-            m["sub"] = Curry2(Numeric((x,y) => x - y, (x,y) => x - y));
-            m["mul"] = Curry2(Numeric((x,y) => x * y, (x,y) => x * y));
-            m["div"] = Curry2(NumericDiv());
-            m["idiv"] = Curry2(IntDiv());
-            m["mod"] = Curry2(IntMod());
-            m["eq"]  = Curry2((a,b) => new BoolVal(ValueEqualityComparer.Instance.Equals(a, b)));
-            m["lt"]  = Curry2(NumericCmp((x,y) => x < y, (x,y) => x < y));
-            m["and"] = Curry2((a,b) => new BoolVal(((BoolVal)a).Value && ((BoolVal)b).Value));
-            m["or"]  = Curry2((a,b) => new BoolVal(((BoolVal)a).Value || ((BoolVal)b).Value));
+            m["add"] = Arithmetic((x, y) => x + y, (x, y) => x + y, (x, y) => x + y);
+            m["sub"] = Arithmetic((x, y) => x - y, (x, y) => x - y, (x, y) => x - y);
+            m["mul"] = Arithmetic((x, y) => x * y, (x, y) => x * y, (x, y) => x * y);
+            m["div"] = Arithmetic(FloorDiv, (x, y) => x / y, FloorDiv);
+            m["idiv"] = m["div"]; // the type checker does not allow float here
+            m["mod"] = Arithmetic(FloorMod, (_, _) => throw new InvalidOperationException("mod on float"), FloorMod);
+            m["neg"] = new ClosureVal(a => a switch
+            {
+                IntVal i => Int(-(long)i.Value),
+                FloatVal f => new FloatVal(-f.Value),
+                IntInfVal ii => new IntInfVal(-ii.Value),
+                _ => throw WrongTypes(a, a)
+            });
+            m["eq"] = Curry2((a, b) => new BoolVal(ValueEqualityComparer.Instance.Equals(a, b)));
+            // Floats need their own comparison because of NaN, for which all of these are false
+            m["lt"] = Comparison(c => c < 0, (x, y) => x < y);
+            m["le"] = Comparison(c => c <= 0, (x, y) => x <= y);
+            m["gt"] = Comparison(c => c > 0, (x, y) => x > y);
+            m["ge"] = Comparison(c => c >= 0, (x, y) => x >= y);
+            m["and"] = Curry2((a, b) => new BoolVal(((BoolVal)a).Value && ((BoolVal)b).Value));
+            m["or"] = Curry2((a, b) => new BoolVal(((BoolVal)a).Value || ((BoolVal)b).Value));
             m["not"] = new ClosureVal(a => new BoolVal(!((BoolVal)a).Value));
             return new ModuleVal(m);
         }
 
+        /// <summary>Division that rounds down, as div does in Standard ML: -7 div 2 is -4.</summary>
+        public static BigInteger FloorDiv(BigInteger x, BigInteger y)
+        {
+            if (y.IsZero) throw new AttoException("Div");
+            var quotient = BigInteger.DivRem(x, y, out var remainder);
+            return !remainder.IsZero && remainder.Sign != y.Sign ? quotient - 1 : quotient;
+        }
+
+        /// <summary>The remainder that belongs to FloorDiv. It has the sign of the divisor: -7 mod 2 is 1.</summary>
+        public static BigInteger FloorMod(BigInteger x, BigInteger y)
+        {
+            if (y.IsZero) throw new AttoException("Div");
+            var remainder = x % y;
+            return !remainder.IsZero && remainder.Sign != y.Sign ? remainder + y : remainder;
+        }
+
+        private static long FloorDiv(long x, long y)
+        {
+            if (y == 0) throw new AttoException("Div");
+            var (quotient, remainder) = Math.DivRem(x, y);
+            return remainder != 0 && (remainder < 0) != (y < 0) ? quotient - 1 : quotient;
+        }
+
+        private static long FloorMod(long x, long y)
+        {
+            if (y == 0) throw new AttoException("Div");
+            var remainder = x % y;
+            return remainder != 0 && (remainder < 0) != (y < 0) ? remainder + y : remainder;
+        }
+
         private static Value Curry2(Func<Value, Value, Value> f)
         {
-            return new ClosureVal(a => new ClosureVal(b => f(a,b)));
+            return new ClosureVal(a => new ClosureVal(b => f(a, b)));
         }
 
-        private static Func<Value, Value, Value> Numeric(Func<int,int,int> intOp, Func<double,double,double> floatOp)
+        // The operation on two ints is done with longs, in which no single one of them can overflow
+        private static IntVal Int(long result) =>
+            result is >= int.MinValue and <= int.MaxValue ? new IntVal((int)result) : throw new AttoException("Overflow");
+
+        private static Value Arithmetic(Func<long, long, long> onInt, Func<double, double, double> onFloat, Func<BigInteger, BigInteger, BigInteger> onIntInf)
         {
-            return (a,b) =>
+            return Curry2((a, b) => (a, b) switch
             {
-                if (a is IntVal ai && b is IntVal bi) return new IntVal(intOp(ai.Value, bi.Value));
-                if (a is FloatVal af && b is FloatVal bf) return new FloatVal(floatOp(af.Value, bf.Value));
-                if (a is IntInfVal aii && b is IntInfVal bii)
-                {
-                    // Map int operations to BigInteger
-                    return new IntInfVal(intOp switch
-                    {
-                        _ when intOp(1, 1) == 2 => aii.Value + bii.Value,  // add
-                        _ when intOp(1, 1) == 0 => aii.Value - bii.Value,  // sub
-                        _ when intOp(2, 3) == 6 => aii.Value * bii.Value,  // mul
-                        _ => throw new Exception("Unknown operation")
-                    });
-                }
-                throw new Exception("Numeric operation requires matching types (int, float, or intinf)");
-            };
+                (IntVal x, IntVal y) => Int(onInt(x.Value, y.Value)),
+                (FloatVal x, FloatVal y) => new FloatVal(onFloat(x.Value, y.Value)),
+                (IntInfVal x, IntInfVal y) => new IntInfVal(onIntInf(x.Value, y.Value)),
+                _ => throw WrongTypes(a, b)
+            });
         }
 
-        private static Func<Value, Value, Value> NumericDiv()
+        private static Value Comparison(Func<int, bool> holds, Func<double, double, bool> onFloat)
         {
-            return (a,b) =>
+            return Curry2((a, b) => new BoolVal((a, b) switch
             {
-                if (a is IntVal ai && b is IntVal bi)
-                {
-                    if (bi.Value == 0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Div", null));
-                    return new IntVal(ai.Value / bi.Value);
-                }
-                if (a is FloatVal af && b is FloatVal bf)
-                {
-                    return new FloatVal(af.Value / bf.Value);
-                }
-                if (a is IntInfVal aii && b is IntInfVal bii)
-                {
-                    if (bii.Value.IsZero) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Div", null));
-                    return new IntInfVal(aii.Value / bii.Value);
-                }
-                throw new Exception("Numeric division requires matching types (int, float, or intinf)");
-            };
+                (IntVal x, IntVal y) => holds(x.Value.CompareTo(y.Value)),
+                (FloatVal x, FloatVal y) => onFloat(x.Value, y.Value),
+                (IntInfVal x, IntInfVal y) => holds(x.Value.CompareTo(y.Value)),
+                (StringVal x, StringVal y) => holds(string.CompareOrdinal(x.Value, y.Value)),
+                _ => throw WrongTypes(a, b)
+            }));
         }
 
-        private static Func<Value, Value, Value> IntDiv()
-        {
-            return (a,b) =>
-            {
-                if (a is IntVal ai && b is IntVal bi)
-                {
-                    if (bi.Value == 0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Div", null));
-                    return new IntVal(ai.Value / bi.Value);
-                }
-                throw new Exception("div operator requires integer operands");
-            };
-        }
-
-        private static Func<Value, Value, Value> IntMod()
-        {
-            return (a,b) =>
-            {
-                if (a is IntVal ai && b is IntVal bi)
-                {
-                    if (bi.Value == 0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Div", null));
-                    return new IntVal(ai.Value % bi.Value);
-                }
-                if (a is IntInfVal aii && b is IntInfVal bii)
-                {
-                    if (bii.Value.IsZero) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Div", null));
-                    return new IntInfVal(aii.Value % bii.Value);
-                }
-                throw new Exception("mod operator requires integer operands (int or intinf)");
-            };
-        }
-
-        private static Func<Value, Value, Value> NumericCmp(Func<int,int,bool> intPred, Func<double,double,bool> floatPred)
-        {
-            return (a,b) =>
-            {
-                if (a is IntVal ai && b is IntVal bi) return new BoolVal(intPred(ai.Value, bi.Value));
-                if (a is FloatVal af && b is FloatVal bf) return new BoolVal(floatPred(af.Value, bf.Value));
-                if (a is IntInfVal aii && b is IntInfVal bii)
-                {
-                    // Map int comparison to BigInteger
-                    int cmp = aii.Value.CompareTo(bii.Value);
-                    return new BoolVal(intPred switch
-                    {
-                        _ when intPred(1, 2) == true => cmp < 0,  // less than
-                        _ => throw new Exception("Unknown comparison")
-                    });
-                }
-                throw new Exception("Numeric comparison requires matching types (int, float, or intinf)");
-            };
-        }
+        // The type checker prevents this, so it is an error in the interpreter
+        private static Exception WrongTypes(Value a, Value b) => new InvalidOperationException($"Operator applied to {a.GetType().Name} and {b.GetType().Name}");
     }
 }

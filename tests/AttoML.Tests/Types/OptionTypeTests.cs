@@ -33,7 +33,7 @@ namespace AttoML.Tests.Types
         {
             var src = "datatype option = NONE | SOME of int\nmatch SOME 1 with NONE -> 0 end";
             var (_, ev, expr, _) = CompileAndInitialize(src);
-            Assert.Throws<Exception>(() => ev.Eval(expr!, ev.GlobalEnv));
+            Assert.Throws<AttoException>(() => ev.Eval(expr!, ev.GlobalEnv));
         }
 
         [Fact]

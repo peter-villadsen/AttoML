@@ -1,0 +1,13 @@
+(* Exceptions that the interpreter and the built-in modules raise *)
+
+exception Fail of string    (* general failure, with a message *)
+exception Div               (* integer division by zero *)
+exception Domain            (* argument outside the domain of a function, such as Math.sqrt (-1.0) *)
+exception Overflow          (* result too large for an int *)
+exception Subscript         (* index out of range *)
+exception Match of string   (* no case of a match applies *)
+exception Io of string      (* TextIO *)
+exception Http of string    (* Http *)
+
+(* The result of IntInf.compare *)
+datatype order = LESS | EQUAL | GREATER

@@ -18,7 +18,7 @@ namespace AttoML.Interpreter.Builtins
             m["log"] = new ClosureVal(a =>
             {
                 var x = ((FloatVal)a).Value;
-                if (x <= 0.0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Domain", null));
+                if (x <= 0.0) throw new AttoException("Domain");
                 return new FloatVal(Math.Log(x));
             });
 
@@ -32,13 +32,13 @@ namespace AttoML.Interpreter.Builtins
             m["asin"] = new ClosureVal(a =>
             {
                 var x = ((FloatVal)a).Value;
-                if (x < -1.0 || x > 1.0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Domain", null));
+                if (x < -1.0 || x > 1.0) throw new AttoException("Domain");
                 return new FloatVal(Math.Asin(x));
             });
             m["acos"] = new ClosureVal(a =>
             {
                 var x = ((FloatVal)a).Value;
-                if (x < -1.0 || x > 1.0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Domain", null));
+                if (x < -1.0 || x > 1.0) throw new AttoException("Domain");
                 return new FloatVal(Math.Acos(x));
             });
 
@@ -51,7 +51,7 @@ namespace AttoML.Interpreter.Builtins
             m["sqrt"] = new ClosureVal(a =>
             {
                 var x = ((FloatVal)a).Value;
-                if (x < 0.0) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Domain", null));
+                if (x < 0.0) throw new AttoException("Domain");
                 return new FloatVal(Math.Sqrt(x));
             });
 
@@ -59,7 +59,7 @@ namespace AttoML.Interpreter.Builtins
             {
                 var x = ((FloatVal)a).Value;
                 var y = ((FloatVal)b).Value;
-                if ((x < 0.0 && y != Math.Floor(y)) || (x == 0.0 && y < 0.0)) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Domain", null));
+                if ((x < 0.0 && y != Math.Floor(y)) || (x == 0.0 && y < 0.0)) throw new AttoException("Domain");
                 return new FloatVal(Math.Pow(x, y));
             });
 

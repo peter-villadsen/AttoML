@@ -16,20 +16,20 @@ namespace AttoML.Interpreter.Builtins
             m["ofInt"] = new ClosureVal(a => new StringVal(((IntVal)a).Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             // ofFloat : float -> string
             m["ofFloat"] = new ClosureVal(a => new StringVal(((FloatVal)a).Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            // toInt : string -> int (throws on invalid)
+            // toInt : string -> int (raises Fail on invalid)
             m["toInt"] = new ClosureVal(a =>
             {
                 var s = ((StringVal)a).Value;
                 if (!int.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var iv))
-                    throw new Exception("String.toInt: invalid integer");
+                    throw new AttoException("Fail", "String.toInt: invalid integer");
                 return new IntVal(iv);
             });
-            // toFloat : string -> float (throws on invalid)
+            // toFloat : string -> float (raises Fail on invalid)
             m["toFloat"] = new ClosureVal(a =>
             {
                 var s = ((StringVal)a).Value;
                 if (!double.TryParse(s, System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out var dv))
-                    throw new Exception("String.toFloat: invalid float");
+                    throw new AttoException("Fail", "String.toFloat: invalid float");
                 return new FloatVal(dv);
             });
             // size : string -> int
@@ -41,7 +41,7 @@ namespace AttoML.Interpreter.Builtins
             {
                 var s = ((StringVal)a).Value;
                 var i = ((IntVal)b).Value;
-                if (i < 0 || i >= s.Length) throw new Exception("String.sub: index out of bounds");
+                if (i < 0 || i >= s.Length) throw new AttoException("Subscript");
                 return new StringVal(s[i].ToString());
             });
             // substring : string -> int -> int -> string
@@ -50,7 +50,7 @@ namespace AttoML.Interpreter.Builtins
                 var s = ((StringVal)a).Value;
                 var start = ((IntVal)b).Value;
                 var len = ((IntVal)c).Value;
-                if (start < 0 || len < 0 || start + len > s.Length) throw new Exception("String.substring: range out of bounds");
+                if (start < 0 || len < 0 || start > s.Length - len) throw new AttoException("Subscript");
                 return new StringVal(s.Substring(start, len));
             })));
             // explode : string -> [string]
@@ -72,7 +72,7 @@ namespace AttoML.Interpreter.Builtins
                 foreach (var v in list.Items)
                 {
                     var sv = v as StringVal ?? throw new Exception("String.implode: expected list of strings");
-                    if (sv.Value.Length != 1) throw new Exception("String.implode: elements must be single-character strings");
+                    if (sv.Value.Length != 1) throw new AttoException("Fail", "String.implode: elements must be single-character strings");
                     sb.Append(sv.Value);
                 }
                 return new StringVal(sb.ToString());
@@ -90,9 +90,9 @@ namespace AttoML.Interpreter.Builtins
                 return new StringVal(sb.ToString());
             });
             // isPrefix : string -> string -> bool
-            m["isPrefix"] = Curry2((a, b) => new BoolVal(((StringVal)b).Value.StartsWith(((StringVal)a).Value)));
+            m["isPrefix"] = Curry2((a, b) => new BoolVal(((StringVal)b).Value.StartsWith(((StringVal)a).Value, StringComparison.Ordinal)));
             // isSuffix : string -> string -> bool
-            m["isSuffix"] = Curry2((a, b) => new BoolVal(((StringVal)b).Value.EndsWith(((StringVal)a).Value)));
+            m["isSuffix"] = Curry2((a, b) => new BoolVal(((StringVal)b).Value.EndsWith(((StringVal)a).Value, StringComparison.Ordinal)));
             // contains : string -> string -> bool (substring containment)
             m["contains"] = Curry2((a, b) => new BoolVal(((StringVal)b).Value.Contains(((StringVal)a).Value)));
             // translate : (string -> string) -> string -> string (maps each 1-char string)

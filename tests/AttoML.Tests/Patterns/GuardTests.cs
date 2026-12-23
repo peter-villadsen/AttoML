@@ -64,7 +64,7 @@ namespace AttoML.Tests.Patterns
         [Fact]
         public void Match_FailsWhenNoGuardHolds()
         {
-            var ex = Assert.Throws<Exception>(() => Run("match 5 with n when n > 10 -> n end"));
+            var ex = Assert.Throws<AttoException>(() => Run("match 5 with n when n > 10 -> n end"));
             Assert.Contains("n when ...", ex.Message);
         }
 

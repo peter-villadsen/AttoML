@@ -68,7 +68,7 @@ namespace AttoML.Core.Modules
             {
                 foreach (var (pat, guard, body) in cases)
                 {
-                    var scope = bound.Union(Bound(pat));
+                    var scope = bound.Union(pat.Names());
                     if (guard != null) Visit(guard, scope);
                     Visit(body, scope);
                 }
@@ -105,16 +105,5 @@ namespace AttoML.Core.Modules
             Visit(expr, ImmutableHashSet<string>.Empty);
             return free;
         }
-
-        private static IEnumerable<string> Bound(Pattern pattern) => pattern switch
-        {
-            PVar v => new[] { v.Name },
-            PTuple t => t.Items.SelectMany(Bound),
-            PList l => l.Items.SelectMany(Bound),
-            PListCons c => Bound(c.Head).Concat(Bound(c.Tail)),
-            PRecord r => r.Fields.SelectMany(f => Bound(f.Pat)),
-            PCtor { Payload: { } payload } => Bound(payload),
-            _ => Enumerable.Empty<string>()
-        };
     }
 }

@@ -54,10 +54,12 @@ namespace AttoML.Core.Modules
                         Signatures[sd.Name] = new SignatureInfo(sd.Name, mem);
                         break;
                     case StructureDecl st:
+                        CheckDistinct(st.Bindings.Select(b => b.Name), $"Structure {st.Name}");
                         var ord = st.Bindings.Select(x => (x.Name, x.Expr, x.TypeAnn)).ToList();
                         Structures[st.Name] = new StructureInfo(st.Name, ord, st.SigName);
                         break;
                     case AttoML.Core.Parsing.TypeDecl td:
+                        CheckDistinct(td.Ctors.Select(c => c.Name), $"Datatype {td.Name}");
                         // Create type parameter mapping for this ADT
                         var typeParams = new List<TVar>();
                         var typeParamMap = new Dictionary<string, TVar>();
@@ -91,6 +93,12 @@ namespace AttoML.Core.Modules
                         break;
                 }
             }
+        }
+
+        private static void CheckDistinct(IEnumerable<string> names, string owner)
+        {
+            var duplicate = names.GroupBy(n => n).FirstOrDefault(g => g.Count() > 1);
+            if (duplicate != null) throw new ModuleException($"{owner} defines '{duplicate.Key}' twice");
         }
 
         /// <summary>

@@ -66,6 +66,57 @@ namespace AttoML.Tests.Runtime
             }
         }
 
+        // Runs the interpreter on a program, or with other arguments
+        private static async Task<(int ExitCode, string Output)> RunSourceAsync(string source, Func<string, string>? readResult = null)
+        {
+            var folder = Directory.CreateTempSubdirectory("attoml-test-").FullName;
+            try
+            {
+                var file = Path.Combine(folder, "test.atto");
+                var result = Path.Combine(folder, "result.txt").Replace('\\', '/');
+                await File.WriteAllTextAsync(file, source.Replace("RESULT", result));
+                var run = await RunAsync(file);
+                return readResult == null ? run : (run.Item1, readResult(result));
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("let out = TextIO.openOut \"RESULT\" in TextIO.output out \"text\"", 0)]
+        [InlineData("let out = TextIO.openOut \"RESULT\" in let _ = TextIO.output out \"text\" in raise Div", 1)]
+        public async Task FilesThatAreNotClosed_LoseNothing(string source, int exitCode) =>
+            Assert.Equal((exitCode, "text"), await RunSourceAsync(source, File.ReadAllText));
+
+        [Theory]
+        [InlineData("val x = 1\nval y = x + \"a\"", "test.atto: line 2, column 13: ")]
+        [InlineData("1 div 0", "test.atto: uncaught exception <Div>")]
+        [InlineData("fun f n = 1 + f n;;\nf 1", "test.atto: uncaught exception <Fail \"stack overflow\">")]
+        public async Task Errors_AreReportedWithoutAStackTrace(string source, string expected)
+        {
+            var (exitCode, output) = await RunSourceAsync(source);
+            Assert.Equal(1, exitCode);
+            Assert.Contains(expected, output);
+            Assert.DoesNotContain("   at ", output);
+        }
+
+        [Theory]
+        [InlineData("no-such-file.atto", 1, "Cannot read no-such-file.atto")]
+        [InlineData("--help", 0, "Usage:")]
+        [InlineData("--nonsense", 2, "Unexpected argument '--nonsense'")]
+        public async Task CommandLine(string argument, int expectedExitCode, string expected)
+        {
+            var (exitCode, output) = await RunAsync(argument);
+            Assert.Equal(expectedExitCode, exitCode);
+            Assert.Contains(expected, output);
+        }
+
+        [Fact]
+        public async Task DeepRecursion_Works() =>
+            Assert.Contains("= 50000", (await RunSourceAsync("fun count n = if n = 0 then 0 else 1 + count (n - 1);;\ncount 50000")).Output);
+
         [Theory]
         [MemberData(nameof(ExampleNames))]
         public async Task ExampleRuns(string name)

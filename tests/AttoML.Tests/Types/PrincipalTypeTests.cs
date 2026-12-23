@@ -39,7 +39,7 @@ namespace AttoML.Tests.Types
         [InlineData("fun o -> match o with Some x -> x ^ \"a\" | None -> \"\" end", "string option -> string")]
         // Operators work on numbers only
         [InlineData("fun x -> fun y -> x + y", "'num -> 'num -> 'num")]
-        [InlineData("fun x -> fun y -> x < y", "'num -> 'num -> bool")]
+        [InlineData("fun x -> fun y -> x < y", "'ord -> 'ord -> bool")]
         [InlineData("fun x -> x * 1.5", "float -> float")]
         [InlineData("fun square x = x * x;; (square 2, square 1.5, square 3I)", "(int, float, intinf)")]
         // Equality works on everything without functions

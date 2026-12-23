@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using AttoML.Core.Modules;
 using AttoML.Core.Parsing;
 
@@ -57,7 +58,7 @@ namespace AttoML.Core.Types
             }
             catch (TypeException ex) when (owner != null)
             {
-                throw new TypeException($"Error inferring binding {owner}.{bindings[current].Name}: {ex.Message}");
+                throw new TypeException($"Error inferring binding {owner}.{bindings[current].Name}: {ex.Message}") { Position = ex.Position };
             }
         }
 
@@ -131,7 +132,23 @@ namespace AttoML.Core.Types
                 CheckExpr(WithMono(env, f.Param, tf.From), f.Body, tf.To, subst);
                 return;
             }
-            Unify(expected, InferExpr(env, expr, subst), subst);
+            var actual = InferExpr(env, expr, subst);
+            try
+            {
+                Unify(expected, actual, subst);
+            }
+            catch (TypeException ex) when (Locate(ex, expr))
+            {
+                throw;
+            }
+        }
+
+        // For exception filters, which run from the inside out: gives the error the position of the
+        // innermost expression, and does not catch it
+        private static bool Locate(TypeException ex, Expr expr)
+        {
+            if (ex.Position < 0) ex.Position = expr.Position;
+            return false;
         }
 
         private static TypeEnv WithMono(TypeEnv env, string name, Type type)
@@ -142,6 +159,19 @@ namespace AttoML.Core.Types
         }
 
         private Type InferExpr(TypeEnv env, Expr expr, Subst subst)
+        {
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            try
+            {
+                return InferUnlocated(env, expr, subst);
+            }
+            catch (TypeException ex) when (Locate(ex, expr))
+            {
+                throw;
+            }
+        }
+
+        private Type InferUnlocated(TypeEnv env, Expr expr, Subst subst)
         {
             return expr switch
             {
@@ -195,7 +225,7 @@ namespace AttoML.Core.Types
             catch (TypeException ex)
             {
                 var names = TypePrinter.PrintAll(subst.Apply(tf), subst.Apply(arg));
-                throw new TypeException($"Application type mismatch: func {names[0]} applied to arg {names[1]}. {ex.Message}");
+                throw new TypeException($"Application type mismatch: func {names[0]} applied to arg {names[1]}. {ex.Message}") { Position = a.Arg.Position };
             }
             return tf.To;
         }
@@ -240,7 +270,10 @@ namespace AttoML.Core.Types
         private Type InferRecord(TypeEnv env, RecordLit rl, Subst subst)
         {
             var fields = new Dictionary<string, Type>();
-            foreach (var (name, e) in rl.Fields) fields[name] = InferExpr(env, e, subst);
+            foreach (var (name, e) in rl.Fields)
+            {
+                if (!fields.TryAdd(name, InferExpr(env, e, subst))) throw new TypeException($"Record has two fields named '{name}'");
+            }
             return new TRecord(fields);
         }
 
@@ -255,15 +288,19 @@ namespace AttoML.Core.Types
             }
         }
 
+        /// <summary>The name under which the type of a built-in function is kept for operators. No program can write or redefine it.</summary>
+        internal static string OperatorName(string function) => "operator " + function;
+
         // M.x is either a member of module M or a field of a record variable M
         private static Type InferQualify(TypeEnv env, Qualify q, Subst subst)
         {
+            if (q.IsOperator && env.TryGet(OperatorName(q.FullName), out var op)) return Instantiate(op);
             var isVariable = env.TryGet(q.Module, out var variable);
             var type = isVariable ? subst.Resolve(Instantiate(variable)) : null;
             // Evaluation prefers the field if the variable holds a record, so if that is not known
             // yet, FieldType must report an error even if there is a module with this name
             if (type is TRecord or TVar) return FieldType(type, q.Name, subst);
-            if (env.TryGet($"{q.Module}.{q.Name}", out var member)) return Instantiate(member);
+            if (env.TryGet(q.FullName, out var member)) return Instantiate(member);
             if (type != null) return FieldType(type, q.Name, subst); // reports the error
             throw new TypeException($"Unbound qualified name '{q.Module}.{q.Name}'");
         }
@@ -295,6 +332,8 @@ namespace AttoML.Core.Types
             foreach (var (pat, guard, branch) in cases)
             {
                 var scope = env.Clone();
+                var duplicate = pat.Names().GroupBy(n => n).FirstOrDefault(g => g.Count() > 1);
+                if (duplicate != null) throw new TypeException($"Variable '{duplicate.Key}' occurs twice in a pattern") { Position = pat.Position };
                 InferPattern(env, scope, scrutinee, pat, subst);
                 if (guard != null) Unify(TConst.Bool, InferExpr(scope, guard, subst), subst);
                 Unify(result, InferExpr(scope, branch, subst), subst);
@@ -303,6 +342,19 @@ namespace AttoML.Core.Types
 
         // Checks that a pattern fits the type, adding its variables to 'scope'
         private static void InferPattern(TypeEnv env, TypeEnv scope, Type type, Pattern pat, Subst subst)
+        {
+            try
+            {
+                InferUnlocatedPattern(env, scope, type, pat, subst);
+            }
+            catch (TypeException ex) when (ex.Position < 0 && pat.Position >= 0)
+            {
+                ex.Position = pat.Position;
+                throw;
+            }
+        }
+
+        private static void InferUnlocatedPattern(TypeEnv env, TypeEnv scope, Type type, Pattern pat, Subst subst)
         {
             switch (pat)
             {
@@ -331,7 +383,11 @@ namespace AttoML.Core.Types
                     InferPattern(env, scope, type, plc.Tail, subst);
                     return;
                 case PRecord pr:
-                    var fields = pr.Fields.ToDictionary(f => f.Name, _ => (Type)new TVar());
+                    var fields = new Dictionary<string, Type>();
+                    foreach (var (name, _) in pr.Fields)
+                    {
+                        if (!fields.TryAdd(name, new TVar())) throw new TypeException($"Record pattern has two fields named '{name}'");
+                    }
                     Unify(type, new TRecord(fields), subst);
                     foreach (var (name, fieldPat) in pr.Fields) InferPattern(env, scope, fields[name], fieldPat, subst);
                     return;
@@ -430,9 +486,26 @@ namespace AttoML.Core.Types
                 var names = TypePrinter.PrintAll(v, applied);
                 throw new TypeException($"Occurs check failed: {names[0]} would have to equal {names[1]}, an infinite type");
             }
-            if (v.Kind == TypeKind.Numeric && !(t is TConst c && (c.Name == TConst.Int.Name || c.Name == TConst.Float.Name || c.Name == TConst.IntInf.Name)))
+            if (v.Kind >= TypeKind.Ordered)
             {
-                throw new TypeException($"Expected a number (int, float or intinf) but got {TypePrinter.Print(applied)}");
+                // The most demanding kind that the type has
+                var kind = t switch
+                {
+                    TConst c when c.Name == TConst.Int.Name || c.Name == TConst.IntInf.Name => TypeKind.Integral,
+                    TConst c when c.Name == TConst.Float.Name => TypeKind.Numeric,
+                    TConst c when c.Name == TConst.String.Name => TypeKind.Ordered,
+                    _ => TypeKind.Any
+                };
+                if (kind < v.Kind)
+                {
+                    var wanted = v.Kind switch
+                    {
+                        TypeKind.Integral => "an integer (int or intinf)",
+                        TypeKind.Numeric => "a number (int, float or intinf)",
+                        _ => "a number or a string"
+                    };
+                    throw new TypeException($"Expected {wanted} but got {TypePrinter.Print(applied)}");
+                }
             }
             if (v.Kind == TypeKind.Equality) RequireEquality(applied, applied, subst);
             subst.Bind(v, t);
