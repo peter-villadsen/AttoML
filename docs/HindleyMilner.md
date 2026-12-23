@@ -6,7 +6,7 @@ AttoML infers the most general type of every expression, and rejects programs th
 
 - `int`, `float`, `intinf`, `string`, `bool`, `unit`, `exn`
 - Functions `t1 -> t2`, tuples `(t1, t2)`, lists `[t]`, records `{x: t}`, sets, maps, and algebraic data types such as `int option` and `(int, string) either`
-- Type variables: `'a` stands for any type, `''a` for types that support equality, and `'num` for `int`, `float` or `intinf`
+- Type variables: `'a` stands for any type, `''a` for types that support equality, `'ord` for the types that can be compared with `<` (`int`, `float`, `intinf` and `string`), `'num` for `int`, `float` or `intinf`, and `'integral` for `int` or `intinf`. Each of these kinds includes the next one
 
 ## How it works
 
@@ -17,12 +17,12 @@ AttoML infers the most general type of every expression, and rejects programs th
 - **Instantiation.** Each use of a polymorphic name gets fresh type variables.
 - **Recursion.** A function has one type inside its own body, and is polymorphic after it.
 - **Structures.** `BindingGroups` splits the members into groups of mutually recursive ones. Each group is inferred together, after the groups it refers to, so the order of members does not matter for their types.
-- **Numeric operators.** `+ - * /` and `< > <= >=` have types such as `'num -> 'num -> 'num`. Both operands must have the same type. `"a" + "b"` is a type error. `div` and `mod` take `int`.
+- **Numeric operators.** `+ - * /` have type `'num -> 'num -> 'num`, `div` and `mod` have type `'integral -> 'integral -> 'integral`, and `< > <= >=` have type `'ord -> 'ord -> bool`. So both operands must have the same type, and `"a" + "b"` is a type error.
 - **Equality.** `=` and `<>` have type `''a -> ''a -> bool`. They compare structure, and work on every type except functions, `exn`, streams, and types that contain one of these. That includes datatypes with a constructor that can hold a function. Unlike in Standard ML, `float` supports equality.
 
 ## Annotations and signatures
 
-The type variables of an annotation are promises: `val f : 'a -> 'a = fun x -> x + 1` is rejected, because `f` only works for numbers. If a function compares values, write `''a`: `val same : ''a -> ''a -> bool = fun x -> fun y -> x = y`. There is no way to write `'num` in an annotation. An annotation can also make a type less general, as in `val f : int -> int = fun x -> x`.
+The type variables of an annotation are promises: `val f : 'a -> 'a = fun x -> x + 1` is rejected, because `f` only works for numbers. If a function compares values, write `''a`: `val same : ''a -> ''a -> bool = fun x -> fun y -> x = y`. There is no way to write `'ord`, `'num` or `'integral` in an annotation. An annotation can also make a type less general, as in `val f : int -> int = fun x -> x`.
 
 Each annotation has its own type variables; an `'a` in an inner annotation is unrelated to an `'a` in an outer one.
 

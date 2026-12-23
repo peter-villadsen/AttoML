@@ -1,53 +1,54 @@
-# REPL Usage
+# The Prompt
 
-- Prompt shows `>>` for the first line and `..` for subsequent lines in a multi-line block.
-- Enter one or more lines, then either:
-  - Press Enter on an empty line, or
-  - Type `;;` on a line by itself
+```bash
+dotnet run --project src/AttoML.Interpreter
+```
 
-This submits the accumulated block for compilation and execution.
+An input is run as soon as it is complete. If a line ends in the middle of something, such as an open parenthesis, a `match` without `end`, or an operator without a right side, the prompt changes to `..` and waits for the rest:
 
-The REPL also auto-continues only when delimiters are unbalanced (e.g., an open `(`, `{`, or `[` without a matching close) or when a line ends with a trailing `\`. Otherwise, single lines are executed immediately without requiring a blank line.
+```repl
+>> fun twice f x =
+.. f (f x)
+val twice : ('a -> 'a) -> 'a -> 'a = <fun>
+val it : ('a -> 'a) -> 'a -> 'a = <fun>
+
+>> twice (fun x -> x * 10) 7
+val it : int = 700
+
+>> match [1, 2] with
+.. [] -> "empty"
+.. | _ -> "not empty"
+.. end
+val it : string = "not empty"
+```
+
+Because of this, an operator that continues on the next line must be at the end of the line, not at the start of the next one. A `\` at the end of a line also continues it. To leave an input that you do not want to complete, type `;;` on a line of its own.
+
+`it` is the value of the last input. Definitions remain until they are replaced. If an input has an error, nothing in it is defined, except for the values before an exception:
+
+```repl
+>> 6 * 7
+val it : int = 42
+
+>> it + 1
+val it : int = 43
+
+>> val x = 1 + "a"
+error: line 1, column 13: Application type mismatch: func int -> int applied to arg string. Type mismatch: int vs string
+
+>> x
+error: line 1, column 1: Unbound variable 'x'
+```
+
+Start with `--verbose` to see what is loaded and how the input is parsed.
 
 ## Several expressions
 
-Declarations and expressions are evaluated in source order, in files and in the REPL. Each result is printed, and the value of the latest expression is available as `it`.
+Declarations and expressions are evaluated in source order, in files and at the prompt. A line break does not end an expression, so `f 1` followed by `g 2` on the next line means `f 1 g 2`. Put `;;` between them. It is not needed before or after something that starts with a keyword such as `val`, `let`, `if` or `open`:
 
-A line break does not end an expression, so `f 1` followed by `g 2` on the next line means `f 1 g 2`. Put `;;` between them. It is not needed before or after something that starts with a keyword such as `val`, `let`, `if` or `open`:
-
-```
-val x = 20;;
-x + 1;;
-it * 2
-```
-
-prints
-
-```
+```repl
+>> val x = 20;; x + 1;; it * 2
 val x : int = 20
 val it : int = 21
 val it : int = 42
-```
-
-Top-level convenience:
-- You can define named functions with sugar:
-  - `fun add x y = x + y` defines a curried function `add`.
-  - `fun addPair (x, y) = x + y` defines a function that pattern-matches a tuple parameter.
-  - These desugar to `val` bindings with nested `fun`s (and `match` for tuple patterns).
-
-Examples:
-
-```
->> val x = 1
-.. val y = 2
-.. ;;
-val x : int = 1
-val y : int = 2
-val it : int = 2
->> x + y
-val it : int = 3
->> (1 / 0) handle Div -> 42
-val it : int = 42
->> (Math.sqrt (0.0 - 1.0)) handle Domain -> 0.0
-val it : float = 0
 ```

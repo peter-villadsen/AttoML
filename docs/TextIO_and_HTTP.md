@@ -1,6 +1,6 @@
 # TextIO and HTTP Modules
 
-AttoML now supports file I/O and HTTP operations through two new builtin modules: `TextIO` and `Http`.
+File I/O and HTTP requests are available in two built-in modules: `TextIO` and `Http`.
 
 ## TextIO Module
 
@@ -50,7 +50,7 @@ The TextIO module provides Standard ML-style file and console I/O operations.
 - **`TextIO.input : instream -> string`**
   - Reads the entire remaining content of a stream
   - Example:
-    ```ocaml
+    ```ml norun
     let inStream = TextIO.openIn "file.txt" in
     let content = TextIO.input inStream in
     let _ = TextIO.closeIn inStream in
@@ -60,10 +60,9 @@ The TextIO module provides Standard ML-style file and console I/O operations.
 - **`TextIO.inputLine : instream -> string option`**
   - Reads a single line from the stream
   - Returns `Some line` if a line was read, `None` at EOF
-  - Lines include the newline character
-  - **Pattern matching works perfectly!**
+  - The line ends with a newline character, also if the last line of the file does not
   - Example:
-    ```ocaml
+    ```ml norun
     let inStream = TextIO.openIn "file.txt" in
     let line = TextIO.inputLine inStream in
     let text = match line with
@@ -86,7 +85,7 @@ The TextIO module provides Standard ML-style file and console I/O operations.
 
 ### Complete Example
 
-```ocaml
+```ml norun
 (* Write to a file *)
 let _ = TextIO.print "Writing to file...\n" in
 let outStream = TextIO.openOut "output.txt" in
@@ -119,7 +118,7 @@ The HTTP module provides basic HTTP client functionality for making web requests
   - Returns the response body as a string
   - Raises `Http` exception on failure
   - Example:
-    ```ocaml
+    ```ml norun
     let response = Http.get "https://api.example.com/data" in
     TextIO.print response
     ```
@@ -132,7 +131,7 @@ The HTTP module provides basic HTTP client functionality for making web requests
   - Content-Type is set to "text/plain"
   - Raises `Http` exception on failure
   - Example:
-    ```ocaml
+    ```ml norun
     let response = Http.post "https://api.example.com/submit" "data to send" in
     TextIO.print response
     ```
@@ -145,7 +144,7 @@ The HTTP module provides basic HTTP client functionality for making web requests
   - Content-Type is set to "application/json"
   - Raises `Http` exception on failure
   - Example:
-    ```ocaml
+    ```ml norun
     let jsonData = "{\"key\": \"value\", \"number\": 42}" in
     let response = Http.postJson "https://api.example.com/json" jsonData in
     TextIO.print response
@@ -158,7 +157,7 @@ The HTTP module provides basic HTTP client functionality for making web requests
   - Returns the response body as a string
   - Raises `Http` exception on failure
   - Example:
-    ```ocaml
+    ```ml norun
     let headers = [
       ("User-Agent", "AttoML/1.0"),
       ("Authorization", "Bearer token123"),
@@ -170,7 +169,7 @@ The HTTP module provides basic HTTP client functionality for making web requests
 
 ### Complete Example
 
-```ocaml
+```ml norun
 (* GET request *)
 let _ = TextIO.print "Making GET request...\n" in
 let response = Http.get "https://httpbin.org/get" in
@@ -198,21 +197,16 @@ TextIO.print headerResponse
 
 Both modules raise exceptions on errors:
 
-- **TextIO**: Raises `Io` exception with an error message
-  ```ocaml
-  handle
-    TextIO.openIn "nonexistent.txt"
-  with
-    Io msg -> TextIO.print ("Error: " ^ msg)
-  ```
+- **TextIO** raises `Io` with a message
+- **Http** raises `Http` with a message, also when the server answers with an error status such as 404 or 500
 
-- **HTTP**: Raises `Http` exception with an error message
-  ```ocaml
-  handle
-    Http.get "https://invalid-url-that-does-not-exist.com"
-  with
-    Http msg -> TextIO.print ("HTTP Error: " ^ msg)
-  ```
+```repl
+>> (TextIO.input (TextIO.openIn "nonexistent.txt")) handle Io _ -> "no such file"
+val it : string = "no such file"
+
+>> (Http.get "not a url") handle Http _ -> "failed"
+val it : string = "failed"
+```
 
 ## Implementation Details
 
@@ -221,7 +215,7 @@ Both modules raise exceptions on errors:
 - `instream` and `outstream` are opaque types
 - Streams are managed internally with unique IDs
 - Standard streams (stdIn, stdOut, stdErr) use special negative IDs
-- File streams are automatically tracked and can be closed
+- Files that are still open when the program ends are closed then, so nothing that was written is lost
 
 ### HTTP Client
 
@@ -239,16 +233,4 @@ Both modules raise exceptions on errors:
 
 3. **HTTP Response Details**: Only response bodies are returned. Status codes, headers, and other metadata are not accessible.
 
-4. **Stream Safety**: Streams must be manually closed. There is no automatic cleanup or finalizers.
-
-## Future Enhancements
-
-Potential future improvements:
-
-- Binary I/O (BinIO module)
-- Async HTTP operations
-- HTTP response status codes and headers
-- WebSocket support
-- File system operations (directory listing, delete, rename, etc.)
-- Automatic stream cleanup with finalizers
-- Streaming I/O (reading/writing in chunks)
+4. **Closing files**: A file that a program has written can only be read again after `closeOut`.

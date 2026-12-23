@@ -29,7 +29,7 @@ A monad is a design pattern that:
 
 Every monad must satisfy three laws:
 
-```ocaml
+```text
 (* Left identity *)
 bind (pure x) f  =  f x
 
@@ -44,7 +44,7 @@ bind (bind m f) g  =  bind m (fun x -> bind (f x) g)
 
 All monads provide:
 
-```ocaml
+```text
 (* Lift a pure value into the monad *)
 pure : 'a -> 'm 'a
 
@@ -61,7 +61,7 @@ map : ('a -> 'b) -> 'm 'a -> 'm 'b
 
 The Parser monad represents computations that consume input strings and produce results. A parser has type:
 
-```ocaml
+```text
 datatype 'a Parser = Parser of (string -> ('a * string) option)
 ```
 
@@ -76,9 +76,9 @@ Parser combinators are functions that combine small parsers into larger ones. Th
 
 #### Basic Combinators
 
-```ocaml
+```text
 (* Parse a specific character *)
-char : char -> char Parser
+char : string -> string Parser
 
 (* Choose between two parsers *)
 orElse : 'a Parser -> 'a Parser -> 'a Parser
@@ -98,7 +98,7 @@ between : 'a Parser -> 'b Parser -> 'c Parser -> 'c Parser
 
 #### Example: Building a Number Parser
 
-```ocaml
+```ml
 (* Parse a single digit *)
 let digit = Parser.satisfy Char.isDigit in
 
@@ -106,7 +106,10 @@ let digit = Parser.satisfy Char.isDigit in
 let digits = Parser.many1 digit in
 
 (* Convert to number *)
-let number = Parser.map (fun ds -> String.toInt (String.implode ds)) digits
+let number = Parser.map (fun ds -> String.toInt (String.implode ds)) digits in
+
+Parser.run number "123abc"
+(* Result: Some (123, "abc") *)
 ```
 
 ### Why is it useful?
@@ -127,7 +130,7 @@ Parser combinators provide:
 
 ### Complete Example
 
-```ocaml
+```ml
 (* Parse key-value pairs like: name=Alice *)
 let keyValue =
     Parser.bind Parser.identifier (fun key ->
@@ -150,8 +153,8 @@ See `examples/monad_parser_demo.atto` for more examples.
 
 The State monad represents computations that thread state through a sequence of operations without mutation. A stateful computation has type:
 
-```ocaml
-datatype ('s, 'a) State = State of ('s -> ('a * 's))
+```text
+datatype ('s, 'a) State = State of 's -> ('a * 's)
 ```
 
 A State computation is a function that:
@@ -160,7 +163,7 @@ A State computation is a function that:
 
 ### Core Operations
 
-```ocaml
+```text
 (* Get the current state *)
 get : ('s, 's) State
 
@@ -192,19 +195,19 @@ The State monad provides:
 
 ### Complete Example
 
-```ocaml
+```ml
 (* Generate 5 random numbers [0-99] *)
 let fiveRandoms = Random.nextN 100 5 in
 let numbers = State.eval fiveRandoms 12345 in
-TextIO.print (String.concatList (List.map String.ofInt numbers))
-(* Example output: [83, 42, 17, 96, 51] *)
+List.length (List.filter (fun n -> n >= 0 andalso n < 100) numbers)
+(* Result: 5 *)
 ```
 
 ### Random Number Generator
 
 AttoML includes a Lehmer random number generator using the State monad:
 
-```ocaml
+```text
 structure Random = {
     (* Generate random number in [0, n) *)
     fun next n =
@@ -229,7 +232,7 @@ See `examples/monad_state_demo.atto` for more examples including:
 
 The Writer monad represents computations that accumulate output (logs) alongside their results. A Writer computation has type:
 
-```ocaml
+```text
 datatype 'a Writer = Writer of ('a * string list)
 ```
 
@@ -239,7 +242,7 @@ A Writer computation produces:
 
 ### Core Operations
 
-```ocaml
+```text
 (* Append a log message *)
 tell : string -> unit Writer
 
@@ -247,7 +250,7 @@ tell : string -> unit Writer
 tells : string list -> unit Writer
 
 (* Run and capture logs *)
-listen : 'a Writer -> (('a * string list), 'a) Writer
+listen : 'a Writer -> ('a * string list) Writer
 
 (* Transform the logs *)
 censor : (string list -> string list) -> 'a Writer -> 'a Writer
@@ -271,7 +274,7 @@ The Writer monad provides:
 
 ### Complete Example
 
-```ocaml
+```ml
 (* Traced arithmetic *)
 let computation =
     Writer.bind (Traced.add 10 5) (fun sum ->
@@ -282,7 +285,7 @@ let computation =
         )
     )
 in
-let (result, logs) = Writer.run computation in
+Writer.run computation
 (* Result: 27 *)
 (* Logs: ["Adding 10 + 5 = 15\n",
           "Multiplying 15 * 2 = 30\n",
@@ -293,7 +296,7 @@ let (result, logs) = Writer.run computation in
 
 AttoML includes traced arithmetic operations:
 
-```ocaml
+```text
 structure Traced = {
     fun add x y =
         trace ("Adding " ^ String.ofInt x ^ " + " ^
@@ -336,16 +339,19 @@ Each example file demonstrates:
 
 Monads can be combined to handle multiple effects:
 
-```ocaml
-(* State + Writer: Stateful computation with logging *)
-let statefulLogged = fun n ->
+```ml
+(* Stateful computation that also returns a message *)
+fun addToCount n =
     State.bind State.get (fun count ->
         (* Log the operation *)
         let msg = "Count is: " ^ String.ofInt count ^ "\n" in
         State.bind (State.put (count + n)) (fun _ ->
-            State.pure (count, msg)
+            State.pure msg
         )
-    )
+    );;
+
+State.run (addToCount 5) 10
+(* Result: ("Count is: 10\n", 15) *)
 ```
 
 ## Further Reading

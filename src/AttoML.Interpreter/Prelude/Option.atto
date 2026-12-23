@@ -54,6 +54,6 @@ structure Option = {
    [42]
    |> Option.fromList
    |> Option.map (fun x -> x + 1)
-   |> Option.getOr 0
+   |> (fun opt -> Option.getOr opt 0)
    (* Result: 43 *)
 *)

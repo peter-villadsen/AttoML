@@ -1,60 +1,56 @@
 # Exceptions
 
-AttoML models exceptions explicitly in the language with a built-in type `exn`, exception constructors, and `raise`/`handle` expressions. The interpreter uses a small bridge exception (AttoException) internally to transport AttoML exceptions through host (.NET) control flow.
+Exceptions are values of type `exn`.
 
-## Language Surface
-- Type: `exn` — the type of exceptions.
-- Declaring constructors:
-  - `exception Div`
-  - `exception Domain`
-  - `exception Fail of string`
-  - User-defined: `exception Oops of int`, etc.
-- Raising: `raise expr` where `expr : exn`.
-- Handling: `expr handle pat1 -> e1 | pat2 -> e2 | ...`.
+- **Declaring**: `exception Oops`, or with a payload: `exception Code of int`
+- **Raising**: `raise e`, where `e : exn`. It has any type, so it can be used anywhere
+- **Handling**: `expr handle pattern -> e1 | pattern when condition -> e2 | ...`
 
-Patterns inside `handle` are the same patterns used in `match` (constructor patterns can have payloads), and can have guards: `expr handle Fail s when s = "" -> e1 | ...`.
+`handle` evaluates `expr`. If that raises an exception, the first case whose pattern matches and whose guard, if any, is true gives the result. If there is none, the exception goes on to the next enclosing `handle`. An exception raised by a guard replaces the first one and is not caught by the same `handle`. All cases must have the same type as `expr`.
 
-## Built-in Exceptions
-- `Div : exn` — integer divide-by-zero for `/`, `div`, and `mod`.
-- `Domain : exn` — invalid mathematical domains, e.g., `Math.sqrt x` when `x < 0` and `Math.log x` when `x <= 0`.
-- `Fail : string -> exn` — general failure with a message.
+`handle` has no `end`, so put parentheses around it if a `|` that belongs to something else follows.
 
-These constructors are available by default in the interpreter environment.
+```repl
+>> exception Code of int
+
+>> (raise (Code 3)) handle Code n -> n
+val it : int = 3
+
+>> (raise (Fail "nope")) handle Fail s when s = "" -> "empty" | Fail s -> s
+val it : string = "nope"
+
+>> (10 mod 0) handle Div -> 42
+val it : int = 42
+
+>> Math.sqrt (-1.0) handle Domain -> 0.0
+val it : float = 0
+
+>> String.toInt "12x" handle Fail _ -> -1
+val it : int = -1
+
+>> (List.head []) handle _ -> 0
+val it : int = 0
+```
+
+## Built-in exceptions
+
+| Exception | Raised by |
+|---|---|
+| `Fail of string` | Library functions, with a message: `List.head []`, `String.toInt "x"`. Also when the stack overflows |
+| `Div` | `div`, `mod` and `/` on integers, when the divisor is zero |
+| `Overflow` | Results that do not fit in an `int` |
+| `Domain` | Functions in `Math` and `IntInf.pow`, for arguments they are not defined for |
+| `Subscript` | `String.sub` and `String.substring`, for positions outside the string |
+| `Match of string` | A `match` without a case for the value |
+| `Io of string` | `TextIO` |
+| `Http of string` | `Http`, also for an error status such as 404 |
+
+Operations on `float` follow IEEE 754 and never raise: `1.0 / 0.0` is `Infinity`.
+
+An exception cannot be declared again with another payload type.
 
 Library modules do not hide these names. `SymCalc` has a constructor that is also called `Div`; after loading the module, `Div` is still the exception, and the constructor is written `Expr.Div`.
 
-## Semantics
-- `raise e` has type `'a` for any `'a`, provided `e : exn`. This lets it appear in any expression position.
-- `expr handle pat -> e | ...` evaluates `expr`; if it raises an exception `ex`, the patterns are tried in order. The first case whose pattern matches and whose guard, if any, is true runs its branch. If there is none, `ex` is raised again. An exception raised by a guard replaces `ex` and is not caught by the same `handle`. The overall type is the same as `expr` and all branches.
-- Exceptions interoperate naturally with pattern matching:
-  - Example: `(raise (Fail "nope")) handle Fail s -> s` evaluates to `"nope"`.
+## Implementation
 
-## Operator and Library Exceptions
-- Integer division/modulus zero divisor raises `Div`:
-  - `(1 / 0)`, `(10 div 0)`, `(10 mod 0)`.
-- Floating-point division uses IEEE-754 and does not raise exceptions.
-- `Math.sqrt x` raises `Domain` when `x < 0`.
-- `Math.log x` raises `Domain` when `x <= 0`.
-
-## Why AttoException?
-The interpreter is implemented in C#, but AttoML exceptions are values of type `exn` (e.g., `<Div>`, `<Fail "...">`). When AttoML code raises an exception, the interpreter throws a dedicated host exception `AttoException` that carries the `exn` value. This is necessary to:
-- Preserve the AttoML exception value across host frames without lossy conversion.
-- Distinguish language-level exceptions from accidental host errors (e.g., a bug in the interpreter should be a normal .NET exception, not an AttoML `exn`).
-- Implement `handle` by catching a single known host exception type and pattern matching on its payload value.
-
-In short: AttoException is a transport wrapper so AttoML `exn` values can unwind the host stack and be caught by `handle` without conflating them with unrelated runtime errors.
-
-## Examples
-```
-exception Oops of int
-(raise (Oops 3)) handle Oops n -> n     // 3
-
-(1 / 0) handle Div -> 42                // 42
-(10 div 0) handle Div -> 42             // 42
-(10 mod 0) handle Div -> 42             // 42
-
-(Math.sqrt (0.0 - 1.0)) handle Domain -> 0.0  // 0.0
-(Math.log 0.0) handle Domain -> 1.0           // 1.0
-
-((raise (Fail "nope")) handle Fail s -> s)    // "nope"
-```
+The exceptions above are declared in `src/AttoML.Interpreter/Prelude/Basis.atto`. When a program raises an exception, the interpreter throws the .NET exception `AttoException`, which carries the `exn` value, and `handle` catches only that. Any other .NET exception means that there is an error in the interpreter.

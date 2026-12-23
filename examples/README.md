@@ -4,7 +4,7 @@ This directory contains example programs demonstrating AttoML's features.
 
 ## TextIO and HTTP Modules
 
-These examples demonstrate the new I/O capabilities:
+These examples use files and the network:
 
 ### `textio_demo.atto`
 Comprehensive demonstration of the TextIO module:

@@ -93,8 +93,7 @@ structure Random = {
     (* Bring any int into the generator's range, 1 to 2^31 - 2 *)
     fun normalizeSeed seed =
         let s = seed mod 2147483647 in
-        let positive = if s <= 0 then s + 2147483646 else s in
-        if positive = 0 then 1 else positive,
+        if s = 0 then 2147483646 else s,
 
     fun step seed =
         let s = normalizeSeed seed in
