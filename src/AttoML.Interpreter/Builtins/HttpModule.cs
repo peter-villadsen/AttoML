@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Text;
+using System.Threading.Tasks;
 using AttoML.Interpreter.Runtime;
 
 namespace AttoML.Interpreter.Builtins
@@ -20,8 +21,7 @@ namespace AttoML.Interpreter.Builtins
                 try
                 {
                     var urlStr = ((StringVal)url).Value;
-                    var response = _client.GetStringAsync(urlStr).Result;
-                    return new StringVal(response);
+                    return ReadBody(_client.GetAsync(urlStr));
                 }
                 catch (Exception ex)
                 {
@@ -38,8 +38,7 @@ namespace AttoML.Interpreter.Builtins
                     var urlStr = ((StringVal)url).Value;
                     var bodyStr = ((StringVal)body).Value;
                     var content = new StringContent(bodyStr, Encoding.UTF8, "text/plain");
-                    var response = _client.PostAsync(urlStr, content).Result;
-                    return new StringVal(response.Content.ReadAsStringAsync().Result);
+                    return ReadBody(_client.PostAsync(urlStr, content));
                 }
                 catch (Exception ex)
                 {
@@ -56,8 +55,7 @@ namespace AttoML.Interpreter.Builtins
                     var urlStr = ((StringVal)url).Value;
                     var jsonStr = ((StringVal)json).Value;
                     var content = new StringContent(jsonStr, Encoding.UTF8, "application/json");
-                    var response = _client.PostAsync(urlStr, content).Result;
-                    return new StringVal(response.Content.ReadAsStringAsync().Result);
+                    return ReadBody(_client.PostAsync(urlStr, content));
                 }
                 catch (Exception ex)
                 {
@@ -84,8 +82,7 @@ namespace AttoML.Interpreter.Builtins
                         request.Headers.Add(key, value);
                     }
 
-                    var response = _client.SendAsync(request).Result;
-                    return new StringVal(response.Content.ReadAsStringAsync().Result);
+                    return ReadBody(_client.SendAsync(request));
                 }
                 catch (Exception ex)
                 {
@@ -95,6 +92,14 @@ namespace AttoML.Interpreter.Builtins
             });
 
             return new ModuleVal(m);
+        }
+
+        // Waits with GetResult, not Result, so that errors keep their own message
+        private static Value ReadBody(Task<HttpResponseMessage> request)
+        {
+            using var response = request.GetAwaiter().GetResult();
+            response.EnsureSuccessStatusCode(); // an error such as 404 is not an answer
+            return new StringVal(response.Content.ReadAsStringAsync().GetAwaiter().GetResult());
         }
 
         private static Value Curry2(Func<Value, Value, Value> f)

@@ -229,6 +229,7 @@ Both modules raise exceptions on errors:
 - Operations are synchronous (block until complete)
 - Responses are returned as strings
 - Only response bodies are returned (status codes and headers are not accessible)
+- An error status such as 404 or 500 raises the `Http` exception, for every function
 
 ## Known Limitations
 

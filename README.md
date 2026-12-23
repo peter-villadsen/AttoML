@@ -843,7 +843,7 @@ Matching `x :: xs` still copies the tail of the list, so walking a list that way
   - Built-ins: `Base`, `Math`, `List`, `String`
   - `Program` - REPL and file execution
 
-- **Tests**: xUnit test suite (607 tests) covering:
+- **Tests**: xUnit test suite (610 tests) covering:
   - Lexing and parsing
   - Type inference and parametric polymorphism
   - Pattern matching and guards

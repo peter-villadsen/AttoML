@@ -121,10 +121,14 @@ namespace AttoML.Tests.Modules
             Assert.Contains("Accept: application/json\n", answer);
         }
 
-        [Fact]
-        public void HttpGet_NotFound_ThrowsHttpException()
+        [Theory]
+        [InlineData("Http.get \"URL\"")]
+        [InlineData("Http.post \"URL\" \"text\"")]
+        [InlineData("Http.postJson \"URL\" \"{}\"")]
+        [InlineData("Http.getWithHeaders \"URL\" [(\"Accept\", \"text/plain\")]")]
+        public void ErrorResponse_ThrowsHttpException(string code)
         {
-            var ex = Assert.Throws<AttoException>(() => Run($"Http.get \"{_url}/missing\""));
+            var ex = Assert.Throws<AttoException>(() => Run(code.Replace("URL", _url + "/missing")));
             var exVal = Assert.IsType<AdtVal>(ex.Exn);
             Assert.Equal("Http", exVal.Ctor);
             Assert.Contains("404", Assert.IsType<StringVal>(exVal.Payload).Value);
