@@ -47,3 +47,6 @@ Thumbs.db
 
 # Editor config backups
 *.bak
+
+# Personal Claude Code settings
+.claude/settings.local.json
