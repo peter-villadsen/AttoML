@@ -88,7 +88,7 @@ namespace AttoML.Core.Parsing
     public sealed class OpenDecl : ModuleDecl { public string Name; public OpenDecl(string n){Name=n;} }
     public sealed class TypeDecl : ModuleDecl { public string Name; public List<string> TypeParams; public List<TypeCtorDecl> Ctors; public TypeDecl(string n, List<string> typeParams, List<TypeCtorDecl> ctors){Name=n; TypeParams=typeParams; Ctors=ctors;} }
     public sealed class ValDecl : ModuleDecl { public string Name; public Parsing.TypeExpr? TypeAnn; public Expr Expr; public ValDecl(string n, Parsing.TypeExpr? t, Expr e){Name=n; TypeAnn=t; Expr=e;} }
-    /// <summary>Top-level functions joined by 'and fun', which can call each other. Each expression is a Fun.</summary>
+    /// <summary>Top-level functions joined by 'and', which can call each other. Each expression is a Fun.</summary>
     public sealed class FunGroupDecl : ModuleDecl { public List<Binding> Functions; public FunGroupDecl(List<Binding> fs){Functions=fs;} }
     /// <summary>A top-level expression that is followed by further declarations or expressions.</summary>
     public sealed class ExprDecl : ModuleDecl { public Expr Expr; public ExprDecl(Expr e){Expr=e;} }

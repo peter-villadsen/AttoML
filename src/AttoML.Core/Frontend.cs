@@ -55,8 +55,6 @@ namespace AttoML.Core
                 var ordered = new Types.TVar(Types.TypeKind.Ordered);
                 BaseTypeEnv.Add(name, new Types.Scheme(new[] { ordered }, Fun2(ordered, ordered, boolT)));
             }
-            BaseTypeEnv.Add("Base.and", new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(boolT, boolT, boolT)));
-            BaseTypeEnv.Add("Base.or",  new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(boolT, boolT, boolT)));
             BaseTypeEnv.Add("Base.not", new Types.Scheme(Array.Empty<Types.TVar>(), new Types.TFun(boolT, boolT)));
             // Math
             // Math constants

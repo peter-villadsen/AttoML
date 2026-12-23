@@ -321,10 +321,11 @@ namespace AttoML.Core.Parsing
                     sb.Append('}');
                     break;
                 case FunGroupDecl group:
+                    sb.Append("fun ");
                     PrintSeparated(sb, group.Functions, " and ", b =>
                     {
                         var fun = (Fun)b.Expr;
-                        sb.Append("fun ").Append(b.Name).Append(' ').Append(fun.Param).Append(" = ");
+                        sb.Append(b.Name).Append(' ').Append(fun.Param).Append(" = ");
                         PrintExpr(sb, fun.Body);
                     });
                     break;

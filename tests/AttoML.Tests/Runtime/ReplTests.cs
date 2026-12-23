@@ -25,7 +25,7 @@ namespace AttoML.Tests.Runtime
         [InlineData("(1 + 1))\n1\n", ">> error: line 1, column 8: Unexpected ')'\n>> val it : int = 1\n>> ")]
         [InlineData("(1 +\n;;\n2\n", ">> .. error: line 2, column 1: Unexpected end of input\n>> val it : int = 2\n>> ")]
         [InlineData("1 div 0\n2\n", ">> error: uncaught exception <Div>\n>> val it : int = 2\n>> ")]
-        [InlineData("fun a n = b n and\nfun b n = n\na 1\n", ">> .. val a : 'a -> 'a = <fun>\nval b : 'a -> 'a = <fun>\nval it : 'a -> 'a = <fun>\n>> val it : int = 1\n>> ")]
+        [InlineData("fun a n = b n and\nb n = n\na 1\n", ">> .. val a : 'a -> 'a = <fun>\nval b : 'a -> 'a = <fun>\nval it : 'a -> 'a = <fun>\n>> val it : int = 1\n>> ")]
         public void SplitsInput(string input, string expected) => Assert.Equal(expected, Transcript(input));
     }
 }

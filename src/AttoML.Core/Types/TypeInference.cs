@@ -181,7 +181,7 @@ namespace AttoML.Core.Types
                 StringLit => TConst.String,
                 BoolLit => TConst.Bool,
                 UnitLit => TConst.Unit,
-                Var v => env.TryGet(v.Name, out var sch) ? Instantiate(sch) : throw new TypeException($"Unbound variable '{v.Name}'"),
+                Var v => env.TryGet(v.Name, out var sch) ? Instantiate(sch) : throw new TypeException($"Unbound variable '{v.Name}'" + (v.Name == "or" ? ". The Boolean operator is 'orelse'" : "")),
                 Fun f => InferFun(env, f, subst),
                 App a => InferApp(env, a, subst),
                 Let l => InferLet(env, l, subst),

@@ -23,6 +23,7 @@ namespace AttoML.Core.Lexer
         Rec,
         In,
         Fun,
+        And, // joins functions
         Fn,
         If,
         Then,

@@ -30,8 +30,6 @@ namespace AttoML.Interpreter.Builtins
             m["le"] = Comparison(c => c <= 0, (x, y) => x <= y);
             m["gt"] = Comparison(c => c > 0, (x, y) => x > y);
             m["ge"] = Comparison(c => c >= 0, (x, y) => x >= y);
-            m["and"] = Curry2((a, b) => new BoolVal(((BoolVal)a).Value && ((BoolVal)b).Value));
-            m["or"] = Curry2((a, b) => new BoolVal(((BoolVal)a).Value || ((BoolVal)b).Value));
             m["not"] = new ClosureVal(a => new BoolVal(!((BoolVal)a).Value));
             return new ModuleVal(m);
         }

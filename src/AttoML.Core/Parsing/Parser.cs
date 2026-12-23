@@ -30,7 +30,9 @@ namespace AttoML.Core.Parsing
         }
 
         // An error at the current token
-        private ParseException Error(string message) => new(message) { Position = Peek().Position, AtEnd = Kind == TokenKind.EOF };
+        private ParseException Error(string message) => new(Kind == TokenKind.And ? $"{message}. {AndHint}" : message) { Position = Peek().Position, AtEnd = Kind == TokenKind.EOF };
+
+        private const string AndHint = "'and' joins top-level functions; the Boolean operator is 'andalso'";
 
         private string Found => Peek() switch
         {
@@ -85,7 +87,7 @@ namespace AttoML.Core.Parsing
                    kind == TokenKind.Then || kind == TokenKind.Else ||
                    kind == TokenKind.Handle;
             // Note: We keep these reserved for parsing:
-            // Fun, Let, Rec, If, Val, Structure, Signature, Exception, Raise, When
+            // Fun, Let, Rec, If, Val, Structure, Signature, Exception, Raise, When, And
         }
 
         private bool IsIdentifierOrBindable()
@@ -173,34 +175,28 @@ namespace AttoML.Core.Parsing
 
         private static bool IsStructuredPatternStart(TokenKind kind) => kind is TokenKind.LParen or TokenKind.LBracket or TokenKind.LBrace;
 
-        // fun f p1 p2 ... = body [and fun g ... = body]*
+        // fun f p1 p2 ... = body [and g p1 ... = body]*
         private ModuleDecl ParseTopLevelFunDecls()
         {
             var functions = new List<Binding>();
+            Expect(TokenKind.Fun);
             do
             {
-                Expect(TokenKind.Fun);
+                // 'fun f x = a and b' was perhaps meant as a condition
+                if (functions.Count > 0 && Kind != TokenKind.Identifier) throw Error($"Expected a function name after 'and' but got {Found}. {AndHint}");
                 var name = Expect(TokenKind.Identifier).Text;
                 if (functions.Exists(b => b.Name == name)) throw Error($"Function '{name}' is defined twice in the same group");
+                if (functions.Count > 0 && !IsParameterStart) throw Error($"Expected a parameter for function '{name}' but got {Found}. {AndHint}");
                 var parameters = ParseParameters(name);
+                if (functions.Count > 0 && Kind != TokenKind.Equals) throw Error($"Expected '=' after the parameters of function '{name}' but got {Found}. {AndHint}");
                 Expect(TokenKind.Equals);
                 functions.Add(new Binding(name, null, Curry(parameters, ParseExpr())));
-            } while (MatchAndFun());
+            } while (Match(TokenKind.And));
             if (functions.Count > 1) return new FunGroupDecl(functions);
 
             // val name = let rec name p1 = fun p2 -> ... -> body in name
             var (single, fun) = (functions[0].Name, (Fun)functions[0].Expr);
             return new ValDecl(single, null, At(fun.Position, new LetRec(single, fun.Param, null, fun.Body, new Var(single))));
-        }
-
-        // 'and' is otherwise an operator, but no operand can start with 'fun'
-        private bool IsAndFun => Kind == TokenKind.Identifier && Peek().Text == "and" && Peek(1).Kind == TokenKind.Fun;
-
-        private bool MatchAndFun()
-        {
-            if (!IsAndFun) return false;
-            Next();
-            return true;
         }
 
         private bool IsParameterStart => IsIdentifierOrBindable() || IsStructuredPatternStart(Kind);
@@ -365,11 +361,8 @@ namespace AttoML.Core.Parsing
                 case TokenKind.Star:
                 case TokenKind.Slash: return Precedence.Multiplicative;
                 case TokenKind.Identifier:
-                    if (IsAndFun) return Precedence.None;
                     return Peek().Text switch
                     {
-                        "or" => Precedence.OrElse,
-                        "and" => Precedence.AndThen,
                         "div" or "mod" => Precedence.Multiplicative,
                         _ => Precedence.None
                     };
@@ -413,12 +406,11 @@ namespace AttoML.Core.Parsing
 
         private bool ShouldStopParsing()
         {
-            if (IsAndFun) return true;
             if (Kind == TokenKind.RParen || Kind == TokenKind.RBracket || Kind == TokenKind.EOF ||
                 Kind == TokenKind.In || Kind == TokenKind.Then || Kind == TokenKind.Else ||
                 Kind == TokenKind.RBrace || Kind == TokenKind.With || Kind == TokenKind.End ||
                 Kind == TokenKind.Bar || Kind == TokenKind.Comma || Kind == TokenKind.Handle ||
-                Kind == TokenKind.SemiSemi || Kind == TokenKind.Arrow || Kind == TokenKind.FatArrow)
+                Kind == TokenKind.SemiSemi || Kind == TokenKind.And || Kind == TokenKind.Arrow || Kind == TokenKind.FatArrow)
             {
                 return true;
             }
@@ -461,7 +453,7 @@ namespace AttoML.Core.Parsing
                 case TokenKind.Minus: return Base("sub");
                 case TokenKind.Star: return Base("mul");
                 case TokenKind.Slash: return Base("div");
-                case TokenKind.Identifier: return Base(op.Text == "div" ? "idiv" : op.Text); // and, or, div, mod
+                case TokenKind.Identifier: return Base(op.Text == "div" ? "idiv" : op.Text); // div, mod
                 default: throw new NotSupportedException($"Unknown operator {op.Kind}");
             }
         }
@@ -998,7 +990,7 @@ namespace AttoML.Core.Parsing
                 // We can't easily distinguish from type variables or other uses here,
                 // so we'll be permissive and let type checking catch errors
                 // However, we need to stop at certain keywords that might follow types
-                if (ctorName == "and" || ctorName == "andalso" || ctorName == "orelse" ||
+                if (ctorName == "andalso" || ctorName == "orelse" ||
                     ctorName == "of" || ctorName == "in" || ctorName == "then" ||
                     ctorName == "else" || ctorName == "end")
                 {

@@ -113,11 +113,11 @@ val it : int = 25
 
 `fun x -> e` and `fn x => e` mean the same, and `->` and `=>` are interchangeable everywhere. Parameters can be patterns, including `()`.
 
-A function defined with `fun`, or `let rec` inside an expression, can call itself. Functions that call each other are joined with `and fun`:
+A function defined with `fun`, or `let rec` inside an expression, can call itself. Functions that call each other are joined with `and`:
 
 ```ml
 fun even n = if n = 0 then true else odd (n - 1)
-and fun odd n = if n = 0 then false else even (n - 1);;
+and odd n = if n = 0 then false else even (n - 1);;
 
 even 10
 ```
@@ -330,7 +330,6 @@ AttoML looks and works like the core of Standard ML, but it is not a subset. The
 | Guards | none | `p when condition -> e` |
 | Negative numbers | `~1` | `-1` |
 | Local definitions | `let val x = 1 in e end` | `let x = 1 in e` |
-| Mutual recursion | `fun f x = ... and g x = ...` | `fun f x = ... and fun g x = ...` |
 | Functions by cases | `fun f 0 = 1 \| f n = n` | `match` in the body |
 | Structures | `struct ... end` | `{ ..., ... }`, with commas |
 | `=` on `real`/`float` | not allowed | allowed |

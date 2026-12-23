@@ -308,6 +308,7 @@ namespace AttoML.Core.Lexer
                 "rec" => TokenKind.Rec,
                 "in" => TokenKind.In,
                 "fun" => TokenKind.Fun,
+                "and" => TokenKind.And,
                 "fn" => TokenKind.Fn,
                 "if" => TokenKind.If,
                 "then" => TokenKind.Then,

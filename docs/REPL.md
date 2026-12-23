@@ -22,7 +22,7 @@ val it : int = 700
 val it : string = "not empty"
 ```
 
-Because of this, an operator that continues on the next line must be at the end of the line, not at the start of the next one. A `\` at the end of a line also continues it. To leave an input that you do not want to complete, type `;;` on a line of its own.
+Because of this, an operator that continues on the next line must be at the end of the line, not at the start of the next one. The same goes for the `and` between functions that call each other. A `\` at the end of a line also continues it. To leave an input that you do not want to complete, type `;;` on a line of its own.
 
 `it` is the value of the last input. Definitions remain until they are replaced. If an input has an error, nothing in it is defined, except for the values before an exception:
 

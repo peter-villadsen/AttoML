@@ -26,7 +26,7 @@ namespace AttoML.Tests.Syntax
         [InlineData("match () with () -> 1 end", "1")]
         public void Works(string source, string expected) => Assert.EndsWith(" = " + expected, Result(source));
 
-        private const string EvenOdd = "fun even n = if n = 0 then true else odd (n - 1) and fun odd n = if n = 0 then false else even (n - 1)";
+        private const string EvenOdd = "fun even n = if n = 0 then true else odd (n - 1) and odd n = if n = 0 then false else even (n - 1)";
 
         [Theory]
         [InlineData("(even 10, odd 10)", "(true, false)")]
@@ -41,18 +41,38 @@ namespace AttoML.Tests.Syntax
         [Fact]
         public void FunctionsJoinedByAnd_ArePolymorphicForEachOther() => Assert.Equal(
             "val pair : (int, string) = (1, \"a\")",
-            RunProgram("fun both u = (id 1, id \"a\") and fun id x = x;;\nval pair = both ()")[2]);
+            RunProgram("fun both u = (id 1, id \"a\") and id x = x;;\nval pair = both ()")[2]);
 
         [Fact]
         public void LaterRedefinition_DoesNotChangeTheGroup() =>
             Assert.EndsWith(" = true", Result($"{EvenOdd};;\nfun odd n = false;;\neven 2"));
 
         [Fact]
-        public void AndIsStillAnOperator() => Assert.EndsWith(" = false", Result("fun f x = x and false;;\nf true"));
+        public void EqualityAfterAnd_BelongsToTheNextFunction() => // as in Standard ML
+            Assert.EndsWith(" = (true, 3)", Result("fun f x = not x and g x = x + 1;;\n(f false, g 2)"));
+
+        [Theory]
+        [InlineData("(true and false)", "andalso")]
+        [InlineData("val x = true and false", "andalso")]
+        [InlineData("if true and false then 1 else 2", "andalso")]
+        [InlineData("fun f x = x and false", "andalso")]
+        [InlineData("fun f x y = x and y", "andalso")]
+        [InlineData("fun f x y z = x and y z", "andalso")]
+        [InlineData("true or false", "orelse")]
+        public void AndAndOr_AreNotBooleanOperators(string source, string hint) =>
+            Assert.Contains($"the Boolean operator is '{hint}'", Assert.ThrowsAny<AttoMLException>(() => RunProgram(source)).Message, System.StringComparison.OrdinalIgnoreCase);
 
         [Fact]
         public void TheSameNameTwiceInAGroup_IsAnError() =>
-            Assert.Throws<ParseException>(() => RunProgram("fun f x = 1 and fun f x = 2"));
+            Assert.Throws<ParseException>(() => RunProgram("fun f x = 1 and f x = 2"));
+
+        [Fact]
+        public void PrintedGroup_CanBeParsedAgain()
+        {
+            var printed = AstPrinter.Print(Frontend.Parse(EvenOdd).decls[0]);
+            Assert.StartsWith("fun even n = ", printed);
+            Assert.Equal(printed, AstPrinter.Print(Frontend.Parse(printed).decls[0]));
+        }
 
         // What the printer writes means the same when it is parsed again
         [Theory]

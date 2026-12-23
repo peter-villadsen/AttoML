@@ -21,7 +21,7 @@ From tightest to loosest:
 `*`, `/`, `div` and `mod` have the same precedence, as do `+`, `-` and `^`, and all comparisons.
 
 - Both operands must have the same type, except for `::` and `|>`.
-- Operands are evaluated once, from left to right. `andalso` and `orelse` evaluate the right one only if it matters. The words `and` and `or` are operators that always evaluate both.
+- Operands are evaluated once, from left to right. `andalso` and `orelse` evaluate the right one only if it matters. (`and` is not an operator; it joins functions that call each other.)
 - `div` rounds down, and `mod` has the sign of the divisor, as in Standard ML. `/` on integers is the same as `div`. A divisor of zero raises `Div`.
 - An `int` result that does not fit in 32 bits raises `Overflow`.
 - `=` compares structure: tuples, lists, records, sets, maps and constructors with their contents.
