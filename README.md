@@ -200,6 +200,7 @@ Full pattern matching with `match...with` syntax:
   - **Cons**: `h::t` (NEW! destructure head and tail)
 - **Records**: `{x = a, y = b}` (NEW! destructure records)
 - **Constructors**: `Some x`, `None`, `Cons (h, t)`
+  - A constructor binds tighter than `::`, so `Some x :: rest` means `(Some x) :: rest`
 - **Nested patterns**: All patterns compose recursively
 
 **Nested Matching:**
@@ -216,6 +217,22 @@ end
 ```
 
 The `end` keyword is required for every `match`.
+
+**Guards:**
+A case can have a condition, written with `when` between the pattern and the arrow. The case is taken only if the pattern matches and the condition is true; otherwise the next case is tried:
+```ml
+fun sign n = match n with
+    n when n > 0 -> 1
+  | n when n < 0 -> 0 - 1
+  | _ -> 0
+  end
+```
+
+- Guards work the same way in `handle`. If no case applies, the exception continues to the next enclosing `handle`.
+- A guard is any expression of type `bool` and can use the variables of its pattern.
+- An exception raised by a guard is not caught by the `match` or `handle` that the guard belongs to.
+- `when` is a reserved word, so it can't be used as a name.
+- Guards belong to cases; a `fun` definition can't have one directly.
 
 ### Type System
 - **Primitive types**: `int`, `bool`, `float`, `intinf`, `string`, `unit`
@@ -249,14 +266,14 @@ The `end` keyword is required for every `match`.
 ### Exceptions
 - **Declaration**: `exception MyExc of int`
 - **Raising**: `raise (MyExc 42)`
-- **Handling**: `expr handle MyExc n => result | Div => 0`
+- **Handling**: `expr handle MyExc n => result | Div => 0`, optionally with guards: `expr handle MyExc n when n > 0 => result`
 - **Built-ins**: `Div` (division by zero), `Domain` (invalid math), `Fail of string`
 
 ### Built-in Modules
 
 #### Native Modules (C#)
 - **Base**: `add`, `sub`, `mul`, `div`, `eq`, `lt`, `and`, `or`, `not`
-- **Math**: `pi`, `exp`, `log`, `sin`, `cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sqrt` (raises `Domain`)
+- **Math**: `pi`, `exp`, `log`, `sin`, `cos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sqrt`, `pow` (outside their domain, functions raise `Domain`)
 - **IntInf** (NEW!): `fromInt`, `toInt`, `toString`, `fromString`, `add`, `sub`, `mul`, `div`, `mod`, `neg`, `abs`, `compare`, `min`, `max`, `pow`, `sign` - Arbitrary precision integers (Standard ML IntInf)
 - **List**: `append`, `map`, `filter`, `foldl`, `foldr`, `head`, `tail`, `length`, `null`
 - **String**: `concat`, `size`, `sub`, `substring`, `explode`, `implode`, `compare`
@@ -533,6 +550,9 @@ val it : float = 0
 >> exception MyExc of string
 >> (raise (MyExc "error")) handle MyExc msg => 0
 val it : int = 0
+
+>> (raise (MyExc "error")) handle MyExc msg when msg = "error" => 1 | _ => 0
+val it : int = 1
 ```
 
 ### Type Annotations
@@ -823,10 +843,10 @@ Matching `x :: xs` still copies the tail of the list, so walking a list that way
   - Built-ins: `Base`, `Math`, `List`, `String`
   - `Program` - REPL and file execution
 
-- **Tests**: xUnit test suite (546 tests: 541 passing, 5 skipped) covering:
+- **Tests**: xUnit test suite (607 tests) covering:
   - Lexing and parsing
   - Type inference and parametric polymorphism
-  - Pattern matching
+  - Pattern matching and guards
   - Evaluation
   - Modules and polymorphic types
   - SML compatibility
@@ -877,6 +897,7 @@ GitHub Actions workflow builds and tests on pushes and PRs.
   - List patterns including cons (`::``)
   - Constructor patterns
   - Nested patterns
+  - Guards (`when`), also in `handle`; Standard ML has no guards
 - **Anonymous functions** (`fn`/`=>`, `fun`/`->`)
 - **Let bindings** with type annotations
 - **Recursive functions** (`let rec`)
@@ -905,7 +926,7 @@ AttoML provides a comprehensive set of functional programming libraries:
 
 **Native Modules (C#):**
 - **Base**: Core arithmetic and logical operations
-- **Math**: Constants (pi), exponential/logarithmic (exp, log), trigonometric (sin, cos, asin, acos, atan, atan2), hyperbolic (sinh, cosh, tanh), and other functions (sqrt)
+- **Math**: Constants (pi), exponential/logarithmic (exp, log), trigonometric (sin, cos, asin, acos, atan, atan2), hyperbolic (sinh, cosh, tanh), and other functions (sqrt, pow)
 - **List**: Full suite of list operations (map, filter, fold, etc.)
 - **String**: String manipulation and conversion
 - **Tuple**: Tuple operations and currying utilities

@@ -12,7 +12,7 @@ AttoML models exceptions explicitly in the language with a built-in type `exn`, 
 - Raising: `raise expr` where `expr : exn`.
 - Handling: `expr handle pat1 -> e1 | pat2 -> e2 | ...`.
 
-Patterns inside `handle` are the same patterns used in `match` (constructor patterns can have payloads).
+Patterns inside `handle` are the same patterns used in `match` (constructor patterns can have payloads), and can have guards: `expr handle Fail s when s = "" -> e1 | ...`.
 
 ## Built-in Exceptions
 - `Div : exn` — integer divide-by-zero for `/`, `div`, and `mod`.
@@ -21,9 +21,11 @@ Patterns inside `handle` are the same patterns used in `match` (constructor patt
 
 These constructors are available by default in the interpreter environment.
 
+Library modules do not hide these names. `SymCalc` has a constructor that is also called `Div`; after loading the module, `Div` is still the exception, and the constructor is written `Expr.Div`.
+
 ## Semantics
 - `raise e` has type `'a` for any `'a`, provided `e : exn`. This lets it appear in any expression position.
-- `expr handle pat -> e | ...` evaluates `expr`; if it raises an exception `ex`, the patterns are tried in order. The first successful match runs its branch. The overall type is the same as `expr` and all branches.
+- `expr handle pat -> e | ...` evaluates `expr`; if it raises an exception `ex`, the patterns are tried in order. The first case whose pattern matches and whose guard, if any, is true runs its branch. If there is none, `ex` is raised again. An exception raised by a guard replaces `ex` and is not caught by the same `handle`. The overall type is the same as `expr` and all branches.
 - Exceptions interoperate naturally with pattern matching:
   - Example: `(raise (Fail "nope")) handle Fail s -> s` evaluates to `"nope"`.
 

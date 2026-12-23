@@ -75,6 +75,7 @@ namespace AttoML.Core
 
             // Other functions
             BaseTypeEnv.Add("Math.sqrt", new Types.Scheme(Array.Empty<Types.TVar>(), new Types.TFun(floatT, floatT)));
+            BaseTypeEnv.Add("Math.pow", new Types.Scheme(Array.Empty<Types.TVar>(), Fun2(floatT, floatT, floatT)));
 
             // List module polymorphic functions
             var a = new Types.TVar();

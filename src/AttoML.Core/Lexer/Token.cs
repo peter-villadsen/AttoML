@@ -15,6 +15,7 @@ namespace AttoML.Core.Lexer
         // Keywords
         Match,
         With,
+        When,
         Case,
         Type,
         Of,

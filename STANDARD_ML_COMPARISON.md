@@ -91,7 +91,6 @@ try expr handle Fail msg -> 0          (* Exception handling *)
 | **Or-Patterns** | ❌ | `x \| y` | Must duplicate branches |
 | **As-Patterns** | ❌ | `x as (h::t)` | Must bind twice |
 | **Layered Patterns** | ❌ | `x as pat` | Must bind twice |
-| **Guards** | ❌ | `pat if cond -> expr` | Must nest if-then-else |
 
 ### ❌ **Not Implemented**
 
@@ -198,6 +197,7 @@ structure StringSet = {
 | **Record** | `{x, y}`, `{x=a, y=b}` | ✅ |
 | **Constructor** | `Some x`, `None` | ✅ |
 | **Qualified Constructor** | `Option.Some x` | ✅ |
+| **Guard** | `x when x > 0` | ✅ (AttoML extension; Standard ML has no guards) |
 
 ### ❌ **Missing Pattern Features**
 
@@ -205,7 +205,6 @@ structure StringSet = {
 |---------|-------------|--------|------------|
 | **Or-Patterns** | `Red \| Blue \| Green` | ❌ | Duplicate branches |
 | **As-Patterns** | `x as (h::t)` | ❌ | Bind in body |
-| **Guards** | `pat if x > 0` | ❌ | Nest if-then-else |
 | **Nested Or** | `(1\|2, 3\|4)` | ❌ | Enumerate all combinations |
 | **Lazy Patterns** | `lazy pat` | ❌ | N/A - no laziness |
 
@@ -407,7 +406,6 @@ end
 - **No Separate Compilation**: All code must be in one file or manually concatenated
 - **No Overloading Resolution**: Numeric literals require type annotations in ambiguous contexts
 - **No Type Classes/Equality Types**: Cannot constrain polymorphic functions to equality types
-- **No Guard Patterns**: Must nest if-then-else inside match branches
 - **No Lazy Evaluation**: Cannot define infinite data structures
 - **No OS Interface**: Cannot access file system, environment variables, or external processes
 
@@ -468,10 +466,9 @@ If AttoML were to evolve toward full Standard ML compatibility, here's a suggest
 ### Phase 1: Core Language Completeness (High Value, Medium Effort)
 1. ✅ **Already done** - Core ML syntax, type inference, ADTs
 2. **Add Multi-Clause Function Syntax** - `fun f pat1 = e1 | f pat2 = e2`
-3. **Add Guard Patterns** - `pat if cond -> expr`
-4. **Add Or-Patterns** - `Red | Blue | Green`
-5. **Add As-Patterns** - `x as pat`
-6. **Improve Error Messages** - Better type mismatch explanations
+3. **Add Or-Patterns** - `Red | Blue | Green`
+4. **Add As-Patterns** - `x as pat`
+5. **Improve Error Messages** - Better type mismatch explanations
 
 ### Phase 2: Module System (High Value, High Effort)
 1. **Implement Functors** - Parameterized modules

@@ -1,0 +1,263 @@
+(* Math Demo - shows what the math modules produce, and checks it.
+
+   Every line ends in a verdict:
+     ok            correct
+     WRONG         not correct
+     expected ...  the value is correct, but this is how it should have been written
+
+   A result is never compared with itself: it is checked against a known value, a slope measured
+   numerically, or the value of the original expression.
+
+   Everything is in a structure so that the interpreter prints only the demo's own output. *)
+
+structure MathDemo = {
+  (* ===== Checking ===== *)
+
+  fun abs r = match r with
+      r when r < 0.0 -> 0.0 - r
+    | r -> r
+    end,
+
+  fun near tolerance a b = match abs (a - b) with
+      d when d <= tolerance * (1.0 + abs a) -> true
+    | _ -> false  (* also for "not a number" *)
+    end,
+
+  val same = near 0.000000001,
+
+  fun pad width s = match String.size s with
+      n when n < width -> pad width (s ^ " ")
+    | _ -> s
+    end,
+
+  (* Prints one line and returns the number of lines that are not ok: 0 or 1 *)
+  fun report left right verdict =
+    let _ = TextIO.print ("  " ^ pad 26 left ^ pad 44 right ^ verdict ^ "\n") in
+    if verdict = "ok" then 0 else 1,
+
+  fun line left right correct = report left right (if correct then "ok" else "WRONG"),
+
+  (* For results that should have the right value and also be written in the expected way *)
+  fun lineExpecting left right correct expected = report left right (match right with
+      _ when not correct -> "WRONG"
+    | text when text = expected -> "ok"
+    | _ -> "expected " ^ expected
+    end),
+
+  (* Checks every item of a section and returns the number of lines that are not ok *)
+  fun section title check items =
+    let _ = TextIO.print ("\n" ^ title ^ "\n") in
+    let rec loop rest = fun wrong -> match rest with
+        [] -> wrong
+      | item :: others -> loop others (wrong + check item)
+      end
+    in loop items 0,
+
+  (* ===== 1. Math ===== *)
+
+  fun checkNumber (name, actual, expected) = line name (String.ofFloat actual) (same expected actual),
+
+  val wrong1 = section "1. Math functions, against known values" checkNumber [
+    ("sin (pi / 6)", Math.sin (Math.pi / 6.0), 0.5),
+    ("cos (pi / 3)", Math.cos (Math.pi / 3.0), 0.5),
+    ("sin (pi / 4)", Math.sin (Math.pi / 4.0), 0.7071067811865476),
+    ("exp 1", Math.exp 1.0, 2.718281828459045),
+    ("log 10", Math.log 10.0, 2.302585092994046),
+    ("sqrt 2", Math.sqrt 2.0, 1.4142135623730951),
+    ("pow 2 10", Math.pow 2.0 10.0, 1024.0),
+    ("pow (-2) 3", Math.pow (0.0 - 2.0) 3.0, 0.0 - 8.0),
+    ("asin 1", Math.asin 1.0, 1.5707963267948966),
+    ("acos 0.5", Math.acos 0.5, 1.0471975511965979),
+    ("4 * atan 1", 4.0 * Math.atan 1.0, 3.141592653589793),
+    ("atan2 1 (-1)", Math.atan2 1.0 (0.0 - 1.0), 2.356194490192345),
+    ("sinh 1", Math.sinh 1.0, 1.1752011936438014),
+    ("cosh 1", Math.cosh 1.0, 1.5430806348152437),
+    ("tanh 1", Math.tanh 1.0, 0.7615941559557649)
+  ],
+
+  fun checkException (name, compute, expected) =
+    let result = (String.ofFloat (compute ())) handle Domain -> "Domain" | Div -> "Div" in
+    line name result (result = expected),
+
+  val wrong2 = section "   Without a result, an exception is raised" checkException [
+    ("sqrt (-1)", fun _ -> Math.sqrt (0.0 - 1.0), "Domain"),
+    ("log 0", fun _ -> Math.log 0.0, "Domain"),
+    ("asin 2", fun _ -> Math.asin 2.0, "Domain"),
+    ("pow (-1) 0.5", fun _ -> Math.pow (0.0 - 1.0) 0.5, "Domain"),
+    ("1 div 0", fun _ -> if 1 div 0 = 0 then 0.0 else 1.0, "Div")
+  ],
+
+  (* ===== 2. Whole numbers ===== *)
+
+  fun factorial n = match n with
+      n when n <= 1I -> 1I
+    | n -> n * factorial (n - 1I)
+    end,
+
+  fun fibonacci n =
+    let rec loop k = fun a -> fun b -> if k = 0 then a else loop (k - 1) b (a + b)
+    in loop n 0I 1I,
+
+  fun gcd (a, b) = match b with
+      0I -> a
+    | b -> gcd (b, IntInf.mod a b)
+    end,
+
+  fun checkInteger (name, actual, expected) = line name (IntInf.toString actual) (IntInf.toString actual = expected),
+
+  val wrong3 = section "2. Whole numbers of any size" checkInteger [
+    ("30!", factorial 30I, "265252859812191058636308480000000"),
+    ("2 ^ 100", IntInf.pow 2I 100, "1267650600228229401496703205376"),
+    ("fibonacci 100", fibonacci 100, "354224848179261915075"),
+    ("gcd (30!, 2 ^ 100)", gcd (factorial 30I, IntInf.pow 2I 100), "67108864")
+  ],
+
+  (* ===== 3. Complex numbers ===== *)
+
+  fun showComplex z = match (Complex.re z, Complex.im z) with
+      (r, i) when i < 0.0 -> String.ofFloat r ^ " - " ^ String.ofFloat (0.0 - i) ^ "i"
+    | (r, i) -> String.ofFloat r ^ " + " ^ String.ofFloat i ^ "i"
+    end,
+
+  fun checkComplex (name, z, (re, im)) =
+    line name (showComplex z) (same re (Complex.re z) andthen same im (Complex.im z)),
+
+  val z = Complex.mk 1.0 2.0,
+  val w = Complex.mk 3.0 (0.0 - 1.0),
+
+  val wrong4 = section "3. Complex numbers, with z = 1 + 2i and w = 3 - i" checkComplex [
+    ("z + w", Complex.add z w, (4.0, 1.0)),
+    ("z - w", Complex.sub z w, (0.0 - 2.0, 3.0)),
+    ("z * w", Complex.mul z w, (5.0, 5.0)),
+    ("z * conj z", Complex.mul z (Complex.conj z), (5.0, 0.0)),
+    ("z to polar and back", match Complex.toPolar z with (m, t) -> Complex.ofPolar m t end, (1.0, 2.0)),
+    ("e ^ (i * pi)", Complex.ofPolar 1.0 Math.pi, (0.0 - 1.0, 0.0))
+  ],
+
+  (* ===== Evaluating symbolic expressions ===== *)
+
+  (* The value of an expression, given the value of x. The other variables have fixed values. *)
+  fun eval x e = match e with
+      Expr.Const r -> r
+    | Expr.Var "x" -> x
+    | Expr.Var "a" -> 7.0
+    | Expr.Var "b" -> 3.0
+    | Expr.Var "c" -> 2.0
+    | Expr.Var _ -> 5.0
+    | Expr.Add (p, q) -> eval x p + eval x q
+    | Expr.Sub (p, q) -> eval x p - eval x q
+    | Expr.Mul (p, q) -> eval x p * eval x q
+    | Expr.Div (p, q) -> eval x p / eval x q
+    | Expr.Pow (p, q) -> Math.pow (eval x p) (eval x q)
+    | Expr.Sin p -> Math.sin (eval x p)
+    | Expr.Cos p -> Math.cos (eval x p)
+    | Expr.Log p -> Math.log (eval x p)
+    end,
+
+  val x0 = 1.3,
+
+  (* ===== 4. Parsing and printing ===== *)
+
+  (* The expected value was worked out by hand, with a = 7, b = 3 and c = 2 *)
+  fun checkParse (text, expected) =
+    let value = eval x0 (SymCalc.parse text) in
+    line text ("= " ^ String.ofFloat value) (same expected value),
+
+  val wrong5 = section "4. Parsing: the value of an expression, with a = 7, b = 3, c = 2" checkParse [
+    ("a + b * c", 13.0),
+    ("a - b - c", 2.0),
+    ("a - (b - c)", 6.0),
+    ("a / b / c", 7.0 / 6.0),
+    ("c ^ b ^ c", 512.0),
+    ("-c ^ 2", 0.0 - 4.0),
+    ("(-c) ^ 2", 4.0),
+    ("2 * -b", 0.0 - 6.0),
+    ("c ^ -c", 0.25)
+  ],
+
+  (* Printing is correct if the printed text means the same as the expression *)
+  fun checkPrint text =
+    let e = SymCalc.parse text in
+    let printed = SymCalc.toString e in
+    line text printed (same (eval x0 e) (eval x0 (SymCalc.parse printed))),
+
+  val wrong6 = section "   Printing: the text must still mean the same" checkPrint [
+    "a + b * c",
+    "(a + b) * c",
+    "a - (b - c)",
+    "a - (b + c)",
+    "a / (b * c)",
+    "a / (b / c)",
+    "(c ^ b) ^ c",
+    "(-2) ^ c",
+    "sin(x) * cos(x)"
+  ],
+
+  (* ===== 5. Simplification ===== *)
+
+  fun checkSimplify (text, expected) =
+    let e = SymCalc.parse text in
+    let simple = SymCalc.simplify e in
+    let printed = SymCalc.toString simple in
+    lineExpecting text printed (same (eval x0 e) (eval x0 simple)) expected,
+
+  val wrong7 = section "5. Simplification, against the expected text" checkSimplify [
+    ("x * 1 + 0", "x"),
+    ("0 * x + 2 * 3", "6.0"),
+    ("0 - x", "-1.0 * x"),
+    ("x ^ 1", "x"),
+    ("x ^ 0", "1.0"),
+    ("2 ^ 3", "8.0"),
+    ("x - x", "0.0"),
+    ("cos(0) + log(1)", "1.0")
+  ],
+
+  (* ===== 6. Derivatives ===== *)
+
+  (* The slope of f at x, measured from two nearby points *)
+  fun slope f x = let h = 0.0001 in (f (x + h) - f (x - h)) / (2.0 * h),
+
+  fun checkDerivative text =
+    let e = SymCalc.parse text in
+    let derivative = SymCalc.simplify (SymCalc.diff ("x", e)) in
+    line text (SymCalc.toString derivative) (near 0.00001 (slope (fun x -> eval x e) x0) (eval x0 derivative)),
+
+  val wrong8 = section "6. Derivatives, against the slope measured at x = 1.3" checkDerivative [
+    "x ^ 3 + 2 * x",
+    "1 / x",
+    "sin(x) * cos(x)",
+    "sin(x ^ 2)",
+    "sin(x) / x",
+    "log(x ^ 2 + 1)",
+    "2 ^ x",
+    "x ^ x"
+  ],
+
+  (* ===== 7. LaTeX ===== *)
+
+  fun checkLatex (text, expected) =
+    let e = SymCalc.simplify (SymCalc.parse text) in
+    let optimized = LaTeXRewrite.optimizeForLatex (e, 5) in
+    lineExpecting text (LaTeX.toLatex optimized) (same (eval x0 e) (eval x0 optimized)) expected,
+
+  val wrong9 = section "7. LaTeX after optimization, which must keep the value" checkLatex [
+    ("a * b + a * c", "a \\cdot (b + c)"),
+    ("x / y + z / y", "\\frac{x + z}{y}"),
+    ("x ^ 2 * x ^ 3", "x^{5.0}"),
+    ("2 * x + 3 * x", "5.0x"),
+    ("sin(x) ^ 2 + cos(x) ^ 2", "1.0"),
+    ("(x ^ 2) ^ 3", "x^{6.0}"),
+    ("a - (b - c)", "a - (b - c)")
+  ],
+
+  (* ===== Summary ===== *)
+
+  fun summary count = match count with
+      0 -> "\nEverything is ok.\n"
+    | n -> "\nLines that are not ok: " ^ String.ofInt n ^ "\n"
+    end
+}
+
+TextIO.print (MathDemo.summary (
+  MathDemo.wrong1 + MathDemo.wrong2 + MathDemo.wrong3 + MathDemo.wrong4 + MathDemo.wrong5 +
+  MathDemo.wrong6 + MathDemo.wrong7 + MathDemo.wrong8 + MathDemo.wrong9))

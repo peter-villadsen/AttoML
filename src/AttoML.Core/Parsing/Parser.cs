@@ -49,7 +49,7 @@ namespace AttoML.Core.Parsing
                    kind == TokenKind.Then || kind == TokenKind.Else ||
                    kind == TokenKind.Handle;
             // Note: We keep these reserved for parsing:
-            // Fun, Let, Rec, If, Val, Structure, Signature, Exception, Raise
+            // Fun, Let, Rec, If, Val, Structure, Signature, Exception, Raise, When
         }
 
         private bool IsIdentifierOrBindable()
@@ -183,7 +183,7 @@ namespace AttoML.Core.Parsing
                 else
                 {
                     // fun __arg -> match __arg with ppat -> desugared
-                    var match = new Match(new Var(pname), new List<(Pattern, Expr)> { (ppat, desugared) });
+                    var match = new Match(new Var(pname), new List<(Pattern, Expr?, Expr)> { (ppat, null, desugared) });
                     desugared = new Fun(pname, match);
                 }
             }
@@ -266,7 +266,7 @@ namespace AttoML.Core.Parsing
                 {
                     // let (pat) = e1 in e2  ==>  let __tmp = e1 in match __tmp with pat -> e2
                     var tmp = "__tmp";
-                    var match = new Match(new Var(tmp), new List<(Pattern, Expr)> { (pat, e2) });
+                    var match = new Match(new Var(tmp), new List<(Pattern, Expr?, Expr)> { (pat, null, e2) });
                     return new Let(tmp, null, e1, match);
                 }
                 else
@@ -304,7 +304,7 @@ namespace AttoML.Core.Parsing
                 ExpectArrow();
                 var body = ParseExpr();
                 var argName = "__arg";
-                var match = new Match(new Var(argName), new List<(Pattern, Expr)> { (pat, body) });
+                var match = new Match(new Var(argName), new List<(Pattern, Expr?, Expr)> { (pat, null, body) });
                 return new Fun(argName, match);
             }
             else
@@ -330,7 +330,7 @@ namespace AttoML.Core.Parsing
                 ExpectArrow();
                 var body = ParseExpr();
                 var argName = "__arg";
-                var match = new Match(new Var(argName), new List<(Pattern, Expr)> { (pat, body) });
+                var match = new Match(new Var(argName), new List<(Pattern, Expr?, Expr)> { (pat, null, body) });
                 return new Fun(argName, match);
             }
             else
@@ -418,7 +418,7 @@ namespace AttoML.Core.Parsing
                 Kind == TokenKind.In || Kind == TokenKind.Then || Kind == TokenKind.Else ||
                 Kind == TokenKind.RBrace || Kind == TokenKind.With || Kind == TokenKind.End ||
                 Kind == TokenKind.Bar || Kind == TokenKind.Comma || Kind == TokenKind.Handle ||
-                Kind == TokenKind.SemiSemi)
+                Kind == TokenKind.SemiSemi || Kind == TokenKind.Arrow || Kind == TokenKind.FatArrow)
             {
                 return true;
             }
@@ -527,7 +527,7 @@ namespace AttoML.Core.Parsing
             Expect(TokenKind.Match);
             var scrutinee = ParseExpr();
             Expect(TokenKind.With);
-            var cases = new List<(Pattern, Expr)>();
+            var cases = new List<(Pattern, Expr?, Expr)>();
             // Allow optional leading '|'
             if (Kind == TokenKind.Bar)
             {
@@ -536,10 +536,7 @@ namespace AttoML.Core.Parsing
             // Parse pattern-expression pairs until 'end'
             while (Kind != TokenKind.End)
             {
-                var pat = ParsePattern();
-                ExpectArrow();
-                var expr = ParseExpr();
-                cases.Add((pat, expr));
+                cases.Add(ParseCase());
                 // Continue on Bar
                 if (Kind == TokenKind.Bar)
                 {
@@ -564,19 +561,16 @@ namespace AttoML.Core.Parsing
             return new Raise(e);
         }
 
-        private List<(Pattern, Expr)> ParseHandleCases()
+        private List<(Pattern, Expr?, Expr)> ParseHandleCases()
         {
-            var cases = new List<(Pattern, Expr)>();
+            var cases = new List<(Pattern, Expr?, Expr)>();
             // Optional leading '|'
             if (Kind == TokenKind.Bar) Next();
             // Parse pattern-expression pairs
             // Handle clauses end at natural expression boundaries (no explicit 'end')
             while (true)
             {
-                var pat = ParsePattern();
-                ExpectArrow();
-                var expr = ParseExpr();
-                cases.Add((pat, expr));
+                cases.Add(ParseCase());
                 // Continue on Bar
                 if (Kind == TokenKind.Bar)
                 {
@@ -586,6 +580,15 @@ namespace AttoML.Core.Parsing
                 break;
             }
             return cases;
+        }
+
+        // pattern [when guard] -> expression
+        private (Pattern, Expr?, Expr) ParseCase()
+        {
+            var pat = ParsePattern();
+            var guard = Match(TokenKind.When) ? ParseExpr() : null;
+            ExpectArrow();
+            return (pat, guard, ParseExpr());
         }
 
         private Pattern ParsePattern()
@@ -647,7 +650,8 @@ namespace AttoML.Core.Parsing
                         Pattern? payload = null;
                         if (IsPatternStart(Kind))
                         {
-                            payload = ParsePattern();
+                            // Binds tighter than '::', as in expressions: 'Some x :: rest' is '(Some x) :: rest'
+                            payload = ParseAtomicPattern();
                         }
                         return new PCtor(module, name, payload);
                     }
@@ -823,7 +827,7 @@ namespace AttoML.Core.Parsing
                         }
                         else
                         {
-                            var match = new Match(new Var(pname), new List<(Pattern, Expr)> { (ppat, desugared) });
+                            var match = new Match(new Var(pname), new List<(Pattern, Expr?, Expr)> { (ppat, null, desugared) });
                             desugared = new Fun(pname, match);
                         }
                     }

@@ -24,10 +24,10 @@ structure MathUtils = {
     let double_x = x * 2 in
     add double_x y,
 
-  (* Function with pattern matching *)
+  (* Function with pattern matching and a guard *)
   fun isPositive x = match x with
-      0 -> false
-    | _ -> if x > 0 then true else false
+      n when n > 0 -> true
+    | _ -> false
     end,
 
   (* Backward compatibility - let still works *)

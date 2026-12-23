@@ -77,6 +77,7 @@ namespace AttoML.Tests.Runtime
         [Theory]
         [InlineData("complex_demo.atto", "val m : float = 2.704")]
         [InlineData("egraph_latex_demo.atto", "3.0 \\cdot x^{2.0} + 2.0x")]
+        [InlineData("math_demo.atto", "Everything is ok.")]
         [InlineData("monad_parser_demo.atto", "Parsed: count = 42")]
         [InlineData("monad_state_demo.atto", "First 10 Fibonacci numbers: [0 1 1 2 3 5 8 13 21 34 ]")]
         [InlineData("monad_writer_demo.atto", "factorial(5) = 120")]

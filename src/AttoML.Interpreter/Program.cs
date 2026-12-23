@@ -387,6 +387,22 @@ namespace AttoML.Interpreter
 			}
 		}
 
+		/// <summary>
+		/// Lets the names of existing exceptions keep their meaning when a prelude datatype has a constructor
+		/// with the same name: after loading SymCalc, Div is still the exception. The constructor is Expr.Div.
+		/// </summary>
+		static void KeepExceptions(AttoML.Core.Modules.ModuleSystem prelude, TypeEnv typesBefore, Env valuesBefore, Frontend frontend, Evaluator evaluator)
+		{
+			foreach (var (ctor, _) in prelude.Adts.Values.SelectMany(adt => adt.Ctors))
+			{
+				if (!typesBefore.TryGet(ctor, out var scheme) || !valuesBefore.TryGet(ctor, out var value)) continue;
+				var result = scheme.Type is TFun f ? f.To : scheme.Type;
+				if (result is not TConst c || c.Name != TConst.Exn.Name) continue;
+				frontend.BaseTypeEnv.Add(ctor, scheme);
+				evaluator.GlobalEnv.Set(ctor, value);
+			}
+		}
+
 		static void LoadPreludeFile(string filename, Frontend frontend, Evaluator evaluator, bool verbose)
 		{
 			var abs = Path.Combine(AppContext.BaseDirectory, "Prelude", filename);
@@ -415,6 +431,8 @@ namespace AttoML.Interpreter
 			if (!string.IsNullOrWhiteSpace(src))
 			{
 				if (verbose) Console.WriteLine($"[PRELUDE] Loading {filename}... (size: {src.Length} bytes)");
+				var typesBefore = frontend.BaseTypeEnv.Clone();
+				var valuesBefore = evaluator.GlobalEnv.Clone();
 				var (pDecls, pModules, _, _) = frontend.Compile(src);
 				if (verbose) Console.WriteLine($"[PRELUDE]   Compiled: {pModules.Structures.Count} structures, {pModules.Adts.Count} ADTs");
 				
@@ -422,6 +440,7 @@ namespace AttoML.Interpreter
 				if (verbose) Console.WriteLine($"[PRELUDE]   Loaded ADTs");
 				
 				evaluator.LoadModules(pModules);
+				KeepExceptions(pModules, typesBefore, valuesBefore, frontend, evaluator);
 				if (verbose) Console.WriteLine($"[PRELUDE]   Loaded modules into evaluator. Modules in evaluator.Modules: {string.Join(", ", evaluator.Modules.Keys)}");
 
 				if (verbose) Console.WriteLine($"[PRELUDE]   Completed loading {filename}");

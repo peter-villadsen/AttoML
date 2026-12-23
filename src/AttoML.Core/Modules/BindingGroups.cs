@@ -64,6 +64,15 @@ namespace AttoML.Core.Modules
             {
                 if (!bound.Contains(name)) free.Add(name);
             }
+            void VisitCases(List<(Pattern Pat, Expr? Guard, Expr Expr)> cases, ImmutableHashSet<string> bound)
+            {
+                foreach (var (pat, guard, body) in cases)
+                {
+                    var scope = bound.Union(Bound(pat));
+                    if (guard != null) Visit(guard, scope);
+                    Visit(body, scope);
+                }
+            }
             void Visit(Expr e, ImmutableHashSet<string> bound)
             {
                 switch (e)
@@ -85,11 +94,11 @@ namespace AttoML.Core.Modules
                     case Raise r: Visit(r.Expr, bound); break;
                     case Match m:
                         Visit(m.Scrutinee, bound);
-                        m.Cases.ForEach(c => Visit(c.Expr, bound.Union(Bound(c.Pat))));
+                        VisitCases(m.Cases, bound);
                         break;
                     case Handle h:
                         Visit(h.Expr, bound);
-                        h.Cases.ForEach(c => Visit(c.Expr, bound.Union(Bound(c.Pat))));
+                        VisitCases(h.Cases, bound);
                         break;
                 }
             }

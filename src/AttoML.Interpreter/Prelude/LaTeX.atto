@@ -35,7 +35,7 @@ structure LaTeX = {
   (* Format float for LaTeX *)
   fun formatFloat r =
     let s = String.ofFloat r in
-    if String.contains "." s then s
+    if (String.contains "." s) orelse (String.contains "E" s) then s
     else String.concat s ".0",
 
   (* Wrap in parentheses *)
@@ -46,21 +46,15 @@ structure LaTeX = {
     match e with Expr.Const r -> Expr.Const r
     | Expr.Var v -> Expr.Var v
     | Expr.Add (a, b) ->
-        let a1 = canonicalize a in
-        let b1 = canonicalize b in
-        (* If b is constant but a is not, swap *)
-        if isNumeric b1 then
-          if isNumeric a1 then Expr.Add (a1, b1)
-          else Expr.Add (b1, a1)
-        else Expr.Add (a1, b1)
+        match (canonicalize a, canonicalize b) with
+          (a1, b1) when isNumeric b1 andthen not (isNumeric a1) -> Expr.Add (b1, a1)
+        | (a1, b1) -> Expr.Add (a1, b1)
+        end
     | Expr.Mul (a, b) ->
-        let a1 = canonicalize a in
-        let b1 = canonicalize b in
-        (* If b is constant but a is not, swap *)
-        if isNumeric b1 then
-          if isNumeric a1 then Expr.Mul (a1, b1)
-          else Expr.Mul (b1, a1)
-        else Expr.Mul (a1, b1)
+        match (canonicalize a, canonicalize b) with
+          (a1, b1) when isNumeric b1 andthen not (isNumeric a1) -> Expr.Mul (b1, a1)
+        | (a1, b1) -> Expr.Mul (a1, b1)
+        end
     | Expr.Sub (a, b) ->
         let a1 = canonicalize a in
         let b1 = canonicalize b in
@@ -86,12 +80,11 @@ structure LaTeX = {
 
   (* Convert to LaTeX with precedence *)
   fun toLatexP (e, prec) =
-    match e with Expr.Const r ->
-        if r < 0.0 then
-          let absStr = formatFloat (0.0 - r) in
-          if prec > 1 then paren (String.concat "-" absStr)
-          else String.concat "-" absStr
-        else formatFloat r
+    match e with
+      Expr.Const r when r < 0.0 ->
+        let s = String.concat "-" (formatFloat (0.0 - r)) in
+        if prec > 1 then paren s else s
+    | Expr.Const r -> formatFloat r
     | Expr.Var v -> v
     | Expr.Add (a, b) ->
         let s = String.concat (String.concat (toLatexP (a, 1)) " + ") (toLatexP (b, 1)) in

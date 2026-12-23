@@ -290,12 +290,13 @@ namespace AttoML.Core.Types
             return type;
         }
 
-        private void InferCases(TypeEnv env, List<(Pattern Pat, Expr Expr)> cases, Type scrutinee, Type result, Subst subst)
+        private void InferCases(TypeEnv env, List<(Pattern Pat, Expr? Guard, Expr Expr)> cases, Type scrutinee, Type result, Subst subst)
         {
-            foreach (var (pat, branch) in cases)
+            foreach (var (pat, guard, branch) in cases)
             {
                 var scope = env.Clone();
                 InferPattern(env, scope, scrutinee, pat, subst);
+                if (guard != null) Unify(TConst.Bool, InferExpr(scope, guard, subst), subst);
                 Unify(result, InferExpr(scope, branch, subst), subst);
             }
         }

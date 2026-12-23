@@ -3,7 +3,8 @@
 structure LaTeXRewrite = {
   (* Cost model optimized for LaTeX formatting *)
   fun latexCost node =
-    match node with ENode.EConst _ -> 1.0
+    match node with ENode.EConst r when r < 0.0 -> 5.0  (* Prefer 1/x^2 over x^-2 *)
+    | ENode.EConst _ -> 1.0
     | ENode.EVar _ -> 1.0
     | ENode.EDiv _ -> 2.0    (* Prefer \frac over mul/pow *)
     | ENode.EAdd _ -> 3.0
@@ -85,6 +86,11 @@ structure LaTeXRewrite = {
     (* Factoring (reverse of distribution) *)
     mkRule ("factor",
       EPattern.PAdd (EPattern.PMul (pvar "?a", pvar "?b"), EPattern.PMul (pvar "?a", pvar "?c")),
+      Template.TMul (tvar "?a", Template.TAdd (tvar "?b", tvar "?c"))),
+
+    (* The matcher only tries the first product in a class, so the other order needs its own rule *)
+    mkRule ("factor_r",
+      EPattern.PAdd (EPattern.PMul (pvar "?b", pvar "?a"), EPattern.PMul (pvar "?c", pvar "?a")),
       Template.TMul (tvar "?a", Template.TAdd (tvar "?b", tvar "?c"))),
 
     (* Fraction conversion: a * b^-1 -> a / b *)

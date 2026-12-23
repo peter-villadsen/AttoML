@@ -55,6 +55,14 @@ namespace AttoML.Interpreter.Builtins
                 return new FloatVal(Math.Sqrt(x));
             });
 
+            m["pow"] = Curry2((a, b) =>
+            {
+                var x = ((FloatVal)a).Value;
+                var y = ((FloatVal)b).Value;
+                if ((x < 0.0 && y != Math.Floor(y)) || (x == 0.0 && y < 0.0)) throw new AttoML.Interpreter.Runtime.AttoException(new AdtVal("Domain", null));
+                return new FloatVal(Math.Pow(x, y));
+            });
+
             return new ModuleVal(m);
         }
 

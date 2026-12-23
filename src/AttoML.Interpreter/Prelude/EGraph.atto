@@ -64,27 +64,29 @@ structure EGraph = {
   (* Association list helpers *)
   fun assocFind (key, alist) =
     match alist with [] -> []
-    | (k, v) :: rest -> if k = key then [v] else assocFind (key, rest)
+    | (k, v) :: _ when k = key -> [v]
+    | _ :: rest -> assocFind (key, rest)
     end,
 
   fun assocAdd (key, value, alist) = [(key, value)] @ alist,
 
   fun assocUpdate (key, value, alist) =
     match alist with [] -> [(key, value)]
-    | (k, v) :: rest ->
-        if k = key then [(k, value)] @ rest
-        else [(k, v)] @ assocUpdate (key, value, rest)
+    | (k, _) :: rest when k = key -> [(k, value)] @ rest
+    | entry :: rest -> [entry] @ assocUpdate (key, value, rest)
     end,
 
   fun assocRemove (key, alist) =
     match alist with [] -> []
-    | (k, v) :: rest -> if k = key then rest else [(k, v)] @ assocRemove (key, rest)
+    | (k, _) :: rest when k = key -> rest
+    | entry :: rest -> [entry] @ assocRemove (key, rest)
     end,
 
   (* Set operations on lists *)
   fun setMember (x, lst) =
     match lst with [] -> false
-    | h :: t -> if x = h then true else setMember (x, t)
+    | h :: _ when x = h -> true
+    | _ :: t -> setMember (x, t)
     end,
 
   fun setAdd (x, lst) = if setMember (x, lst) then lst else [x] @ lst,
@@ -109,14 +111,13 @@ structure EGraph = {
   (* Find canonical e-class with path compression *)
   fun find (eg, id) =
     match assocFind (id, unionFind eg) with [] -> (id, eg)  (* id is its own parent *)
+    | parent :: [] when parent = id -> (id, eg)  (* Already canonical *)
     | parent :: [] ->
-        if parent = id then (id, eg)  (* Already canonical *)
-        else
-          let (canonical, eg2) = find (eg, parent) in
-          (* Path compression: update id to point directly to canonical *)
-          let newUF = assocUpdate (id, canonical, unionFind eg2) in
-          let eg3 = mkEGraph (classes eg2, newUF, hashCons eg2, nextId eg2, worklist eg2) in
-          (canonical, eg3)
+        let (canonical, eg2) = find (eg, parent) in
+        (* Path compression: update id to point directly to canonical *)
+        let newUF = assocUpdate (id, canonical, unionFind eg2) in
+        let eg3 = mkEGraph (classes eg2, newUF, hashCons eg2, nextId eg2, worklist eg2) in
+        (canonical, eg3)
     end,
 
   (* Canonicalize an ENode by finding canonical IDs of children *)
@@ -259,7 +260,8 @@ structure EGraph = {
     | EPattern.PVar v ->
         (* Bind pattern variable *)
         match assocFind (v, subst) with
-          boundId :: [] -> if boundId = id then [subst] else []
+          boundId :: [] when boundId = id -> [subst]
+        | _ :: _ -> []  (* Already bound to something else *)
         | [] -> [assocAdd (v, id, subst)]
         end
     | EPattern.PAdd (a, b) -> matchBinary (eg, id, a, b, subst, isAddNode)
@@ -275,11 +277,8 @@ structure EGraph = {
 
   fun containsConst (nodes, r) =
     match nodes with [] -> false
-    | n :: rest ->
-        match n with
-          ENode.EConst r2 -> if r = r2 then true else containsConst (rest, r)
-        | _ -> containsConst (rest, r)
-        end
+    | ENode.EConst r2 :: _ when r = r2 -> true
+    | _ :: rest -> containsConst (rest, r)
     end,
 
   fun isAddNode node = match node with ENode.EAdd _ -> true | _ -> false end,
@@ -299,22 +298,21 @@ structure EGraph = {
 
   fun matchBinaryInNodes (eg, nodes, patA, patB, subst, predicate) : ((((int * ENode list) list * (int * int) list * (ENode * int) list) * (int * (int list))) * ENode list * EPattern * EPattern * (string * int) list * (ENode -> bool)) -> (string * int) list list =
     match nodes with [] -> []
-    | node :: rest ->
-        if predicate node then
-          let (aId, bId) = match node with ENode.EAdd (a, b) -> (a, b)
-          | ENode.ESub (a, b) -> (a, b)
-          | ENode.EMul (a, b) -> (a, b)
-          | ENode.EDiv (a, b) -> (a, b)
-          | ENode.EPow (a, b) -> (a, b)
-          | _ -> (0, 0)  (* Should not happen *)
-          end in
-          match matchPattern (eg, aId, patA, subst) with subst2 :: [] ->
-              match matchPattern (eg, bId, patB, subst2) with subst3 :: [] -> [subst3]
-              | [] -> matchBinaryInNodes (eg, rest, patA, patB, subst, predicate)
-              end
-          | [] -> matchBinaryInNodes (eg, rest, patA, patB, subst, predicate)
-          end
-        else matchBinaryInNodes (eg, rest, patA, patB, subst, predicate)
+    | node :: rest when predicate node ->
+        let (aId, bId) = match node with ENode.EAdd (a, b) -> (a, b)
+        | ENode.ESub (a, b) -> (a, b)
+        | ENode.EMul (a, b) -> (a, b)
+        | ENode.EDiv (a, b) -> (a, b)
+        | ENode.EPow (a, b) -> (a, b)
+        | _ -> (0, 0)  (* Should not happen *)
+        end in
+        match matchPattern (eg, aId, patA, subst) with subst2 :: [] ->
+            match matchPattern (eg, bId, patB, subst2) with subst3 :: [] -> [subst3]
+            | [] -> matchBinaryInNodes (eg, rest, patA, patB, subst, predicate)
+            end
+        | [] -> matchBinaryInNodes (eg, rest, patA, patB, subst, predicate)
+        end
+    | _ :: rest -> matchBinaryInNodes (eg, rest, patA, patB, subst, predicate)
     end,
 
   fun matchUnary (eg, id, patA, subst, predicate) : ((((int * ENode list) list * (int * int) list * (ENode * int) list) * (int * (int list))) * int * EPattern * (string * int) list * (ENode -> bool)) -> (string * int) list list =
@@ -324,18 +322,17 @@ structure EGraph = {
 
   fun matchUnaryInNodes (eg, nodes, patA, subst, predicate) : ((((int * ENode list) list * (int * int) list * (ENode * int) list) * (int * (int list))) * ENode list * EPattern * (string * int) list * (ENode -> bool)) -> (string * int) list list =
     match nodes with [] -> []
-    | node :: rest ->
-        if predicate node then
-          let aId = match node with ENode.ESin a -> a
-          | ENode.ECos a -> a
-          | ENode.ELog a -> a
-          | ENode.ENeg a -> a
-          | _ -> 0  (* Should not happen *)
-          end in
-          match matchPattern (eg, aId, patA, subst) with subst2 :: [] -> [subst2]
-          | [] -> matchUnaryInNodes (eg, rest, patA, subst, predicate)
-          end
-        else matchUnaryInNodes (eg, rest, patA, subst, predicate)
+    | node :: rest when predicate node ->
+        let aId = match node with ENode.ESin a -> a
+        | ENode.ECos a -> a
+        | ENode.ELog a -> a
+        | ENode.ENeg a -> a
+        | _ -> 0  (* Should not happen *)
+        end in
+        match matchPattern (eg, aId, patA, subst) with subst2 :: [] -> [subst2]
+        | [] -> matchUnaryInNodes (eg, rest, patA, subst, predicate)
+        end
+    | _ :: rest -> matchUnaryInNodes (eg, rest, patA, subst, predicate)
     end,
 
   (* Instantiate template with substitution *)
@@ -391,6 +388,7 @@ structure EGraph = {
 
   fun applyToClasses (eg, rule, cls) =
     match cls with [] -> eg
+    | _ when isFull eg -> eg
     | (id, _) :: rest ->
         let eg1 = applyToClass (eg, rule, id) in
         applyToClasses (eg1, rule, rest)
@@ -403,15 +401,78 @@ structure EGraph = {
     | [] -> eg
     end,
 
+  (* Some expressions have endless rewrites: y = 2y - y = 4y - 2y ... So the e-graph stops growing at a
+     size that most expressions never reach. Every term in it is still equal to the original. *)
+  fun isFull eg = nextId eg >= 120,
+
   (* Saturate e-graph with rewrite rules *)
   fun saturate (eg, rules, maxIters) =
-    if maxIters <= 0 then eg
+    if (maxIters <= 0) orelse (isFull eg) then eg
     else
       let eg1 = applyRules (eg, rules) in
-      let eg2 = rebuild eg1 in
+      let eg2 = rebuild (foldConstants (eg1, classes eg1)) in
       (* No new nodes and no merges means the rules have nothing left to add *)
       if nextId eg2 = nextId eg andalso List.length (classes eg2) = List.length (classes eg) then eg2
       else saturate (eg2, rules, maxIters - 1),
+
+  (* Constant folding: a class with a node such as 2 + 3 becomes the constant 5. Its other nodes are
+     dropped: nothing is simpler than a constant, and they would only produce more rewrites. *)
+  fun foldConstants (eg, cls) =
+    match cls with [] -> eg
+    | (id, _) :: rest ->
+        let nodes = nodesOf (eg, id) in
+        match (firstConstant nodes, foldNodes (eg, nodes)) with
+          (r :: _, _) when List.length nodes > 1 -> foldConstants (keepConstant (eg, id, r), rest)
+        | ([], r :: _) ->
+            let (constId, eg1) = addNode (eg, ENode.EConst r) in
+            foldConstants (keepConstant (union (eg1, id, constId), id, r), rest)
+        | _ -> foldConstants (eg, rest)
+        end
+    end,
+
+  fun keepConstant (eg, id, r) =
+    let (cid, eg1) = find (eg, id) in
+    mkEGraph (assocUpdate (cid, [ENode.EConst r], classes eg1), unionFind eg1, hashCons eg1, nextId eg1, worklist eg1),
+
+  fun nodesOf (eg, id) =
+    let (cid, eg1) = find (eg, id) in
+    match assocFind (cid, classes eg1) with nodes :: _ -> nodes | [] -> [] end,
+
+  (* The constant in an e-class: [r], or [] if there is none *)
+  fun constantOf (eg, id) = firstConstant (nodesOf (eg, id)),
+
+  fun firstConstant nodes =
+    match nodes with [] -> []
+    | ENode.EConst r :: _ -> [r]
+    | _ :: rest -> firstConstant rest
+    end,
+
+  (* The value of the first node that has only constant operands, as [r], or [] *)
+  fun foldNodes (eg, nodes) =
+    match nodes with [] -> []
+    | node :: rest ->
+        match foldNode (eg, node) with
+          r :: _ when r - r = 0.0 -> [r]  (* not infinite *)
+        | _ -> foldNodes (eg, rest)
+        end
+    end,
+
+  fun foldNode (eg, node) =
+    match node with
+      ENode.EAdd (a, b) -> foldBinary (eg, a, b, fun (x, y) -> [x + y])
+    | ENode.ESub (a, b) -> foldBinary (eg, a, b, fun (x, y) -> [x - y])
+    | ENode.EMul (a, b) -> foldBinary (eg, a, b, fun (x, y) -> [x * y])
+    | ENode.EDiv (a, b) -> foldBinary (eg, a, b, fun (x, y) -> [x / y])
+    | ENode.EPow (a, b) -> foldBinary (eg, a, b, fun (x, y) -> ([Math.pow x y]) handle Domain -> [])
+    | ENode.ENeg a -> match constantOf (eg, a) with x :: _ -> [0.0 - x] | [] -> [] end
+    | _ -> []
+    end,
+
+  fun foldBinary (eg, a, b, compute) =
+    match (constantOf (eg, a), constantOf (eg, b)) with
+      (x :: _, y :: _) -> compute (x, y)
+    | _ -> []
+    end,
 
   fun applyRules (eg, rules) =
     match rules with [] -> eg
@@ -441,10 +502,8 @@ structure EGraph = {
         let current = assocFind (id, best) in
         let (candidate, improved) = cheapest (eg, costFn, nodes, best, current, false) in
         match candidate with
-          term :: _ ->
-            if improved then improveClasses (eg, costFn, rest, assocUpdate (id, term, best), true)
-            else improveClasses (eg, costFn, rest, best, changed)
-        | [] -> improveClasses (eg, costFn, rest, best, changed)
+          term :: _ when improved -> improveClasses (eg, costFn, rest, assocUpdate (id, term, best), true)
+        | _ -> improveClasses (eg, costFn, rest, best, changed)
         end
     end,
 
@@ -454,9 +513,9 @@ structure EGraph = {
         match (nodeTerm (eg, costFn node, node, best), current) with
           ([], _) -> cheapest (eg, costFn, rest, best, current, improved)
         | (term :: _, []) -> cheapest (eg, costFn, rest, best, [term], true)
-        | ((cost, expr) :: _, (oldCost, _) :: _) ->
-            if cost < oldCost then cheapest (eg, costFn, rest, best, [(cost, expr)], true)
-            else cheapest (eg, costFn, rest, best, current, improved)
+        | ((cost, expr) :: _, (oldCost, _) :: _) when cost < oldCost ->
+            cheapest (eg, costFn, rest, best, [(cost, expr)], true)
+        | _ -> cheapest (eg, costFn, rest, best, current, improved)
         end
     end,
 

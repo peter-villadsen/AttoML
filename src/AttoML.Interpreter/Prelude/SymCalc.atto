@@ -39,33 +39,25 @@ structure SymCalc = {
       if pred ch then scanWhile (pred, s, i + 1) else i
     else i,
 
+  fun isNumberChar ch =
+    (ch = ".") orelse ((String.compare ch "0" >= 0) andthen (String.compare ch "9" <= 0)),
+
   (* Scan a numeric literal *)
   fun scanNumber (s, i) =
-    let n = String.size s in
-    let j0 = scanWhile ((fun ch ->
-      if String.compare ch "." = 0 then true
-      else if String.compare ch "0" = 0 then true
-      else if String.compare ch "1" = 0 then true
-      else if String.compare ch "2" = 0 then true
-      else if String.compare ch "3" = 0 then true
-      else if String.compare ch "4" = 0 then true
-      else if String.compare ch "5" = 0 then true
-      else if String.compare ch "6" = 0 then true
-      else if String.compare ch "7" = 0 then true
-      else if String.compare ch "8" = 0 then true
-      else if String.compare ch "9" = 0 then true
-      else false), s, i) in
-    if j0 = i then raise (Fail "expected number") 
-    else (String.toFloat (String.substring s i (j0 - i)), j0),
+    match scanWhile (isNumberChar, s, i) with
+      j when j = i -> raise (Fail "expected number")
+    | j -> (String.toFloat (String.substring s i (j - i)), j)
+    end,
 
   (* Scan an identifier *)
   fun scanIdent (s, i) =
     let j0 = scanWhile ((fun ch ->
-      if String.compare ch "_" = 0 then true
-      else if String.compare ch "a" >= 0 then (String.compare ch "z" <= 0)
-      else if String.compare ch "A" >= 0 then (String.compare ch "Z" <= 0)
-      else if String.compare ch "0" >= 0 then (String.compare ch "9" <= 0)
-      else false), s, i) in
+      match ch with
+        "_" -> true
+      | _ when String.compare ch "a" >= 0 -> String.compare ch "z" <= 0
+      | _ when String.compare ch "A" >= 0 -> String.compare ch "Z" <= 0
+      | _ -> (String.compare ch "0" >= 0) andthen (String.compare ch "9" <= 0)
+      end), s, i) in
     let name = String.substring s i (j0 - i) in (name, j0),
 
   (* Parser functions - forward declarations handled by mutual recursion *)
@@ -87,10 +79,10 @@ structure SymCalc = {
     if j1 < String.size s then
       let ch = String.sub s j1 in
       if String.compare ch "*" = 0 then
-        let p = parsePower (s, j1 + 1) in 
+        let p = parseUnary (s, j1 + 1) in 
         parseTermLoop (s, Expr.Mul (acc, fstEI p), sndEI p)
       else if String.compare ch "/" = 0 then
-        let p = parsePower (s, j1 + 1) in 
+        let p = parseUnary (s, j1 + 1) in 
         parseTermLoop (s, Expr.Div (acc, fstEI p), sndEI p)
       else (acc, j1)
     else (acc, j1),
@@ -100,29 +92,41 @@ structure SymCalc = {
     parseExprLoop (s, fstEI p0, sndEI p0),
 
   fun parseTerm (s, i) =
-    let p0 = parsePower (s, i) in 
+    let p0 = parseUnary (s, i) in 
     parseTermLoop (s, fstEI p0, sndEI p0),
 
-  fun parsePower (s, i) =
-    let p0 = parseUnary (s, i) in
-    let base = fstEI p0 in 
-    let j0 = sndEI p0 in
-    let j1 = skipSpaces (s, j0) in
-    if (j1 < String.size s) andthen (String.compare (String.sub s j1) "^" = 0) then
-      let p = parsePower (s, j1 + 1) in 
-      (Expr.Pow (base, fstEI p), sndEI p)
-    else (base, j0),
-
+  (* A sign applies to the whole power: -x ^ 2 is -(x ^ 2) *)
   fun parseUnary (s, i) =
     let j0 = skipSpaces (s, i) in
-    if j0 < String.size s then
-      let ch = String.sub s j0 in
-      if String.compare ch "+" = 0 then parseUnary (s, j0 + 1)
-      else if String.compare ch "-" = 0 then
-        let p = parseUnary (s, j0 + 1) in 
-        (Expr.Mul (Expr.Const (0.0 - 1.0), fstEI p), sndEI p)
-      else parseAtom (s, j0)
-    else raise (Fail "unexpected end of input"),
+    if j0 >= String.size s then raise (Fail "unexpected end of input") else
+    match String.sub s j0 with
+      "+" -> parseUnary (s, j0 + 1)
+    | "-" ->
+        let (e, j1) = parseUnary (s, j0 + 1) in
+        (Expr.Mul (Expr.Const (0.0 - 1.0), e), j1)
+    | _ -> parsePower (s, j0)
+    end,
+
+  (* The exponent can have a sign, and can itself be a power: 2 ^ -x ^ 3 is 2 ^ (-(x ^ 3)) *)
+  fun parsePower (s, i) =
+    let (base, j0) = parseAtom (s, i) in
+    let j1 = skipSpaces (s, j0) in
+    if (j1 < String.size s) andthen (String.sub s j1 = "^") then
+      let (exponent, j2) = parseUnary (s, j1 + 1) in
+      (Expr.Pow (base, exponent), j2)
+    else (base, j0),
+
+  (* The argument of a function without parentheses: sin x ^ 2 is (sin x) ^ 2 *)
+  fun parseSignedAtom (s, i) =
+    let j0 = skipSpaces (s, i) in
+    if j0 >= String.size s then raise (Fail "unexpected end of input") else
+    match String.sub s j0 with
+      "+" -> parseSignedAtom (s, j0 + 1)
+    | "-" ->
+        let (e, j1) = parseSignedAtom (s, j0 + 1) in
+        (Expr.Mul (Expr.Const (0.0 - 1.0), e), j1)
+    | _ -> parseAtom (s, j0)
+    end,
 
   fun parseFunArg (s, i) =
     let j0 = skipSpaces (s, i) in
@@ -134,54 +138,28 @@ structure SymCalc = {
       if (j2 < String.size s) andthen (String.compare (String.sub s j2) ")" = 0) then 
         (e, j2 + 1)
       else raise (Fail ") expected")
-    else parseUnary (s, j0),
+    else parseSignedAtom (s, j0),
 
   fun parseAtom (s, i) =
     let j0 = skipSpaces (s, i) in
     if j0 >= String.size s then raise (Fail "unexpected end") else
-    let ch = String.sub s j0 in
-    if String.compare ch "(" = 0 then
-      let p = parseExpr (s, j0 + 1) in
-      let e = fstEI p in 
-      let j1 = sndEI p in
-      let j2 = skipSpaces (s, j1) in
-      if (j2 < String.size s) andthen (String.compare (String.sub s j2) ")" = 0) then 
-        (e, j2 + 1)
-      else raise (Fail ") expected")
-    else if String.compare ch "." = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "0" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "1" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "2" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "3" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "4" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "5" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "6" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "7" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "8" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else if String.compare ch "9" = 0 then
-      let p = scanNumber (s, j0) in (Expr.Const (fstFI p), sndFI p)
-    else 
-      let p = scanIdent (s, j0) in
-      let name = fstSI p in 
-      let j1 = sndSI p in
-      if j1 = j0 then raise (Fail "unexpected character") else
-      if name = "sin" then 
-        let p2 = parseFunArg (s, j1) in (Expr.Sin (fstEI p2), sndEI p2)
-      else if name = "cos" then 
-        let p2 = parseFunArg (s, j1) in (Expr.Cos (fstEI p2), sndEI p2)
-      else if name = "log" then 
-        let p2 = parseFunArg (s, j1) in (Expr.Log (fstEI p2), sndEI p2)
-      else (Expr.Var name, j1),
+    match String.sub s j0 with
+      "(" ->
+        let (e, j1) = parseExpr (s, j0 + 1) in
+        let j2 = skipSpaces (s, j1) in
+        if (j2 < String.size s) andthen (String.sub s j2 = ")") then (e, j2 + 1)
+        else raise (Fail ") expected")
+    | ch when isNumberChar ch ->
+        let (r, j1) = scanNumber (s, j0) in (Expr.Const r, j1)
+    | _ ->
+        match scanIdent (s, j0) with
+          (_, j1) when j1 = j0 -> raise (Fail "unexpected character")
+        | ("sin", j1) -> let (e, j2) = parseFunArg (s, j1) in (Expr.Sin e, j2)
+        | ("cos", j1) -> let (e, j2) = parseFunArg (s, j1) in (Expr.Cos e, j2)
+        | ("log", j1) -> let (e, j2) = parseFunArg (s, j1) in (Expr.Log e, j2)
+        | (name, j1) -> (Expr.Var name, j1)
+        end
+    end,
 
   (* Main parse entry point *)
   fun parse s =
@@ -195,9 +173,8 @@ structure SymCalc = {
   fun diff (x, e) =
     match e with
     Expr.Const _ -> Expr.Const 0.0
-    | Expr.Var v ->
-        if String.equalsIgnoreCase v x then Expr.Const 1.0
-        else Expr.Const 0.0
+    | Expr.Var v when String.equalsIgnoreCase v x -> Expr.Const 1.0
+    | Expr.Var _ -> Expr.Const 0.0
     | Expr.Add (a, b) -> Expr.Add (diff (x, a), diff (x, b))
     | Expr.Sub (a, b) -> Expr.Sub (diff (x, a), diff (x, b))
     | Expr.Mul (a, b) ->
@@ -206,136 +183,83 @@ structure SymCalc = {
         Expr.Div (
           Expr.Sub (Expr.Mul (diff (x, a), b), Expr.Mul (a, diff (x, b))),
           Expr.Pow (b, Expr.Const 2.0))
+    | Expr.Pow (a, Expr.Const k) ->
+        Expr.Mul (
+          Expr.Mul (Expr.Const k, Expr.Pow (a, Expr.Const (k - 1.0))),
+          diff (x, a))
     | Expr.Pow (a, b) ->
-        if isConstExpr b then
-          let k = constValue b in
-          Expr.Mul (
-            Expr.Mul (Expr.Const k, Expr.Pow (a, Expr.Const (k - 1.0))),
-            diff (x, a))
-        else
-          Expr.Mul (
-            Expr.Pow (a, b),
-            Expr.Add (
-              Expr.Mul (diff (x, b), Expr.Log a),
-              Expr.Div (Expr.Mul (b, diff (x, a)), a)))
+        Expr.Mul (
+          Expr.Pow (a, b),
+          Expr.Add (
+            Expr.Mul (diff (x, b), Expr.Log a),
+            Expr.Div (Expr.Mul (b, diff (x, a)), a)))
     | Expr.Sin a -> Expr.Mul (Expr.Cos a, diff (x, a))
     | Expr.Cos a ->
         Expr.Mul (Expr.Const (0.0 - 1.0), Expr.Mul (Expr.Sin a, diff (x, a)))
     | Expr.Log a -> Expr.Div (diff (x, a), a)
     end,
 
-  (* Expression analysis helpers *)
-  fun isZero r = r = 0.0,
-  fun isOne r = r = 1.0,
-  
-  fun isConstExpr e =
-    match e with Expr.Const _ -> true | _ -> false end,
-  
-  fun constValue e =
-    match e with Expr.Const r -> r | _ -> 0.0 end,
-  
-  (* Simplify expressions *)
+  (* Simplify expressions: simplify the operands, then look for constants among them *)
   fun simplify e =
     match e with
     Expr.Const r -> Expr.Const r
     | Expr.Var v -> Expr.Var v
     | Expr.Add (a, b) ->
-      let a1 = simplify a in
-      let b1 = simplify b in
-      if isConstExpr a1 then
-        let r1 = constValue a1 in
-        if isConstExpr b1 then
-          let r2 = constValue b1 in Expr.Const (r1 + r2)
-        else if isZero r1 then b1
-        else Expr.Add (Expr.Const r1, b1)
-      else
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isZero r2 then a1
-          else Expr.Add (a1, Expr.Const r2)
-        else Expr.Add (a1, b1)
+        match (simplify a, simplify b) with
+          (Expr.Const r1, Expr.Const r2) -> Expr.Const (r1 + r2)
+        | (Expr.Const 0.0, b1) -> b1
+        | (a1, Expr.Const 0.0) -> a1
+        | (a1, b1) -> Expr.Add (a1, b1)
+        end
     | Expr.Sub (a, b) ->
-      let a1 = simplify a in
-      let b1 = simplify b in
-      if isConstExpr a1 then
-        let r1 = constValue a1 in
-        if isConstExpr b1 then
-          let r2 = constValue b1 in Expr.Const (r1 - r2)
-        else if isZero r1 then Expr.Mul (Expr.Const (0.0 - 1.0), b1)
-        else Expr.Sub (Expr.Const r1, b1)
-      else
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isZero r2 then a1
-          else Expr.Sub (a1, Expr.Const r2)
-        else Expr.Sub (a1, b1)
+        match (simplify a, simplify b) with
+          (Expr.Const r1, Expr.Const r2) -> Expr.Const (r1 - r2)
+        | (Expr.Const 0.0, b1) -> Expr.Mul (Expr.Const (0.0 - 1.0), b1)
+        | (a1, Expr.Const 0.0) -> a1
+        | (a1, b1) when a1 = b1 -> Expr.Const 0.0
+        | (a1, b1) -> Expr.Sub (a1, b1)
+        end
     | Expr.Mul (a, b) ->
-      let a1 = simplify a in
-      let b1 = simplify b in
-      if isConstExpr a1 then
-        let r1 = constValue a1 in
-        if isConstExpr b1 then
-          let r2 = constValue b1 in Expr.Const (r1 * r2)
-        else if isZero r1 then Expr.Const 0.0
-        else if isOne r1 then b1
-        else Expr.Mul (Expr.Const r1, b1)
-      else
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isZero r2 then Expr.Const 0.0
-          else if isOne r2 then a1
-          else Expr.Mul (a1, Expr.Const r2)
-        else Expr.Mul (a1, b1)
+        match (simplify a, simplify b) with
+          (Expr.Const r1, Expr.Const r2) -> Expr.Const (r1 * r2)
+        | (Expr.Const 0.0, _) -> Expr.Const 0.0
+        | (_, Expr.Const 0.0) -> Expr.Const 0.0
+        | (Expr.Const 1.0, b1) -> b1
+        | (a1, Expr.Const 1.0) -> a1
+        | (a1, b1) -> Expr.Mul (a1, b1)
+        end
     | Expr.Div (a, b) ->
-      let a1 = simplify a in
-      let b1 = simplify b in
-      if isConstExpr a1 then
-        let r1 = constValue a1 in
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isZero r2 then raise (Fail "DivByZero")
-          else Expr.Const (r1 / r2)
-        else if isZero r1 then Expr.Const 0.0
-        else Expr.Div (Expr.Const r1, b1)
-      else
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isOne r2 then a1
-          else Expr.Div (a1, Expr.Const r2)
-        else Expr.Div (a1, b1)
+        match (simplify a, simplify b) with
+          (Expr.Const _, Expr.Const 0.0) -> raise (Fail "DivByZero")
+        | (Expr.Const r1, Expr.Const r2) -> Expr.Const (r1 / r2)
+        | (Expr.Const 0.0, _) -> Expr.Const 0.0
+        | (a1, Expr.Const 1.0) -> a1
+        | (a1, b1) -> Expr.Div (a1, b1)
+        end
     | Expr.Pow (a, b) ->
-      let a1 = simplify a in
-      let b1 = simplify b in
-      if isConstExpr a1 then
-        let r1 = constValue a1 in
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isZero r2 then Expr.Const 1.0
-          else if isOne r2 then Expr.Const r1
-          else if r1 > 0.0 then Expr.Const (Math.exp (r2 * Math.log r1))
-          else Expr.Pow (Expr.Const r1, Expr.Const r2)
-        else Expr.Pow (Expr.Const r1, b1)
-      else
-        if isConstExpr b1 then
-          let r2 = constValue b1 in
-          if isOne r2 then a1
-          else Expr.Pow (a1, Expr.Const r2)
-        else Expr.Pow (a1, b1)
+        match (simplify a, simplify b) with
+          (_, Expr.Const 0.0) -> Expr.Const 1.0
+        | (a1, Expr.Const 1.0) -> a1
+        | (Expr.Const r1, Expr.Const r2) ->
+            ((Expr.Const (Math.pow r1 r2)) handle Domain -> Expr.Pow (Expr.Const r1, Expr.Const r2))
+        | (a1, b1) -> Expr.Pow (a1, b1)
+        end
     | Expr.Sin a ->
-      let a1 = simplify a in
-      if isConstExpr a1 then Expr.Const (Math.sin (constValue a1))
-      else Expr.Sin a1
+        match simplify a with
+          Expr.Const r -> Expr.Const (Math.sin r)
+        | a1 -> Expr.Sin a1
+        end
     | Expr.Cos a ->
-      let a1 = simplify a in
-      if isConstExpr a1 then Expr.Const (Math.cos (constValue a1))
-      else Expr.Cos a1
+        match simplify a with
+          Expr.Const r -> Expr.Const (Math.cos r)
+        | a1 -> Expr.Cos a1
+        end
     | Expr.Log a ->
-      let a1 = simplify a in
-      if isConstExpr a1 then
-        let r = constValue a1 in
-        if r <= 0.0 then raise Domain
-        else Expr.Const (Math.log r)
-      else Expr.Log a1
+        match simplify a with
+          Expr.Const r when r <= 0.0 -> raise Domain
+        | Expr.Const r -> Expr.Const (Math.log r)
+        | a1 -> Expr.Log a1
+        end
     end,
 
   (* Precedence for pretty printing *)
@@ -356,32 +280,34 @@ structure SymCalc = {
   (* Format float with decimal point *)
   fun fmtFloat r = 
     let s = String.ofFloat r in 
-    if String.contains "." s then s 
+    if (String.contains "." s) orelse (String.contains "E" s) then s 
     else String.concat s ".0",
   
-  (* Convert expression to string with precedence *)
+  (* Convert expression to string with precedence. The right operand of - and / and the left operand
+     of ^ need a higher precedence, so that a - (b - c) keeps its parentheses. *)
   fun toStrP (e, p) =
     match e with
-    Expr.Const r -> fmtFloat r
+    Expr.Const r when (r < 0.0) andthen (p > 3) -> String.concat (String.concat "(" (fmtFloat r)) ")"
+    | Expr.Const r -> fmtFloat r
     | Expr.Var v -> v
     | Expr.Add (a, b) ->
       let s = String.concat (String.concat (toStrP (a, 1)) " + ") (toStrP (b, 1)) in
       if p > 1 then String.concat (String.concat "(" s) ")" else s
     | Expr.Sub (a, b) ->
-      let s = String.concat (String.concat (toStrP (a, 1)) " - ") (toStrP (b, 1)) in
+      let s = String.concat (String.concat (toStrP (a, 1)) " - ") (toStrP (b, 2)) in
       if p > 1 then String.concat (String.concat "(" s) ")" else s
     | Expr.Mul (a, b) ->
       let s = String.concat (String.concat (toStrP (a, 2)) " * ") (toStrP (b, 2)) in
       if p > 2 then String.concat (String.concat "(" s) ")" else s
     | Expr.Div (a, b) ->
-      let s = String.concat (String.concat (toStrP (a, 2)) " / ") (toStrP (b, 2)) in
+      let s = String.concat (String.concat (toStrP (a, 2)) " / ") (toStrP (b, 3)) in
       if p > 2 then String.concat (String.concat "(" s) ")" else s
     | Expr.Pow (a, b) ->
-      let s = String.concat (String.concat (toStrP (a, 3)) " ^ ") (toStrP (b, 3)) in
+      let s = String.concat (String.concat (toStrP (a, 4)) " ^ ") (toStrP (b, 3)) in
       if p > 3 then String.concat (String.concat "(" s) ")" else s
-    | Expr.Sin a -> String.concat (String.concat "sin(" (toStrP (a, 4))) ")"
-    | Expr.Cos a -> String.concat (String.concat "cos(" (toStrP (a, 4))) ")"
-    | Expr.Log a -> String.concat (String.concat "log(" (toStrP (a, 4))) ")"
+    | Expr.Sin a -> String.concat (String.concat "sin(" (toStrP (a, 0))) ")"
+    | Expr.Cos a -> String.concat (String.concat "cos(" (toStrP (a, 0))) ")"
+    | Expr.Log a -> String.concat (String.concat "log(" (toStrP (a, 0))) ")"
     end,
 
   (* Convert expression to string *)

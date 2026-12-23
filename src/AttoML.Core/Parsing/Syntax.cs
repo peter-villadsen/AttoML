@@ -33,7 +33,7 @@ namespace AttoML.Core.Parsing
 
     // Exceptions
     public sealed class Raise : Expr { public Expr Expr; public Raise(Expr e){Expr=e;} }
-    public sealed class Handle : Expr { public Expr Expr; public List<(Pattern Pat, Expr Expr)> Cases; public Handle(Expr e, List<(Pattern, Expr)> cases){Expr=e; Cases=cases;} }
+    public sealed class Handle : Expr { public Expr Expr; public List<(Pattern Pat, Expr? Guard, Expr Expr)> Cases; public Handle(Expr e, List<(Pattern, Expr?, Expr)> cases){Expr=e; Cases=cases;} }
 
     // Pattern matching
     public abstract class Pattern { }
@@ -51,7 +51,7 @@ namespace AttoML.Core.Parsing
     public sealed class PRecord : Pattern { public List<(string Name, Pattern Pat)> Fields; public PRecord(List<(string, Pattern)> fields){Fields=fields;} }
     public sealed class PCtor : Pattern { public string? Module; public string Name; public Pattern? Payload; public PCtor(string? m, string n, Pattern? payload){Module=m; Name=n; Payload=payload;} }
 
-    public sealed class Match : Expr { public Expr Scrutinee; public List<(Pattern Pat, Expr Expr)> Cases; public Match(Expr s, List<(Pattern, Expr)> cases){Scrutinee=s; Cases=cases;} }
+    public sealed class Match : Expr { public Expr Scrutinee; public List<(Pattern Pat, Expr? Guard, Expr Expr)> Cases; public Match(Expr s, List<(Pattern, Expr?, Expr)> cases){Scrutinee=s; Cases=cases;} }
 
     // Module system AST
     public abstract class ModuleDecl { }

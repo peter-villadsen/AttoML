@@ -180,15 +180,20 @@ namespace AttoML.Tests.Types
                         var inner = scope.SetItem("x", new Mono(other)).SetItem("y", new Mono(second));
                         return new Match(Gen(new TTuple(new[] { other, second }), scope, depth - 1), new()
                         {
-                            (new PTuple(new() { new PVar("x"), new PVar("y") }), Gen(type, inner, depth - 1))
+                            (new PTuple(new() { new PVar("x"), new PVar("y") }), null, Gen(type, inner, depth - 1))
                         });
                     }
                     case 6:
+                    {
+                        // match e1 with Some name when e2 -> e3 | Some name -> e4 | None -> e5 end
+                        var some = scope.SetItem(name, new Mono(other));
                         return new Match(Gen(new TAdt("option", new[] { other }), scope, depth - 1), new()
                         {
-                            (new PCtor(null, "Some", new PVar(name)), Gen(type, scope.SetItem(name, new Mono(other)), depth - 1)),
-                            (new PCtor(null, "None", null), Gen(type, scope, depth - 1))
+                            (new PCtor(null, "Some", new PVar(name)), Gen(TConst.Bool, some, depth - 1), Gen(type, some, depth - 1)),
+                            (new PCtor(null, "Some", new PVar(name)), null, Gen(type, some, depth - 1)),
+                            (new PCtor(null, "None", null), null, Gen(type, scope, depth - 1))
                         });
+                    }
                     case 7:
                     {
                         // let rec f x = match x with [] -> e1 | y :: z -> if e2 then f z else e3 end in f list
@@ -197,8 +202,8 @@ namespace AttoML.Tests.Types
                         var cons = body.SetItem("y", new Mono(other)).SetItem("z", new Mono(list)).Remove("f"); // only 'f z' is sure to end
                         var func = new Match(new Var("x"), new()
                         {
-                            (new PList(new()), Gen(type, body.Remove("f"), depth - 2)),
-                            (new PListCons(new PVar("y"), new PVar("z")), new IfThenElse(Gen(TConst.Bool, cons, depth - 2), new App(new Var("f"), new Var("z")), Gen(type, cons, depth - 2)))
+                            (new PList(new()), null, Gen(type, body.Remove("f"), depth - 2)),
+                            (new PListCons(new PVar("y"), new PVar("z")), null, new IfThenElse(Gen(TConst.Bool, cons, depth - 2), new App(new Var("f"), new Var("z")), Gen(type, cons, depth - 2)))
                         });
                         return new LetRec("f", "x", null, func, new App(new Var("f"), Gen(list, scope.Remove("f"), depth - 1)));
                     }
@@ -206,7 +211,7 @@ namespace AttoML.Tests.Types
                         // (if e1 then raise (Fail e2) else e3) handle Fail name -> e4
                         return new Handle(
                             new IfThenElse(Gen(TConst.Bool, scope, depth - 1), new Raise(new App(new Var("Fail"), Gen(TConst.String, scope, depth - 1))), Gen(type, scope, depth - 1)),
-                            new() { (new PCtor(null, "Fail", new PVar(name)), Gen(type, scope.SetItem(name, new Mono(TConst.String)), depth - 1)) });
+                            new() { (new PCtor(null, "Fail", new PVar(name)), null, Gen(type, scope.SetItem(name, new Mono(TConst.String)), depth - 1)) });
                     case 9:
                     {
                         var functions = scope.Where(b => b.Value is not Mono).OrderBy(b => b.Key).ToList();

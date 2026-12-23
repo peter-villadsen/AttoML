@@ -37,12 +37,9 @@ structure Parser = {
     (* Parse a specific character *)
     fun char c =
         Parser (fun input ->
-            match String.explode input with [] -> None
-              | ch :: rest ->
-                  if ch = c then
-                      Some (ch, String.implode rest)
-                  else
-                      None end
+            match String.explode input with
+                ch :: rest when ch = c -> Some (ch, String.implode rest)
+              | _ -> None end
         ),
 
     (* Parse any single character *)
@@ -55,12 +52,9 @@ structure Parser = {
     (* Parse a character satisfying a predicate *)
     fun satisfy pred =
         Parser (fun input ->
-            match String.explode input with [] -> None
-              | ch :: rest ->
-                  if pred ch then
-                      Some (ch, String.implode rest)
-                  else
-                      None end
+            match String.explode input with
+                ch :: rest when pred ch -> Some (ch, String.implode rest)
+              | _ -> None end
         ),
 
     (* Parse an exact string *)

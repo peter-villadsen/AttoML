@@ -50,6 +50,7 @@ dotnet run --project src/AttoML.Interpreter examples/api_to_file.atto
 | `structure_fun_syntax_demo.atto`, `comprehensive_fun_syntax_demo.atto` | `fun` and `val` in structures |
 | `pipe_examples.atto` | The pipe operator |
 | `monad_parser_demo.atto`, `monad_state_demo.atto`, `monad_writer_demo.atto` | The `Parser`, `State` and `Writer` modules |
+| `math_demo.atto` | Math functions, big integers, complex numbers, symbolic math and LaTeX, with a check of every result. It ends with `Everything is ok.` |
 | `symcalc_demo.atto` | Symbolic differentiation |
 | `egraph_latex_demo.atto` | Equality saturation for LaTeX output |
 

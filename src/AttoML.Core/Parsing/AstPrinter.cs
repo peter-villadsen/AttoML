@@ -101,8 +101,13 @@ namespace AttoML.Core.Parsing
                     {
                         if (i == 0) sb.Append(' ');
                         else sb.Append(" | ");
-                        var (pat, ex) = m.Cases[i];
+                        var (pat, guard, ex) = m.Cases[i];
                         PrintPattern(sb, pat);
+                        if (guard != null)
+                        {
+                            sb.Append(" when ");
+                            PrintExpr(sb, guard);
+                        }
                         sb.Append(" -> ");
                         PrintExpr(sb, ex);
                     }
@@ -117,13 +122,26 @@ namespace AttoML.Core.Parsing
                     for (int i = 0; i < h.Cases.Count; i++)
                     {
                         if (i > 0) sb.Append(" | ");
-                        var (pat, ex) = h.Cases[i];
+                        var (pat, guard, ex) = h.Cases[i];
                         PrintPattern(sb, pat);
+                        if (guard != null)
+                        {
+                            sb.Append(" when ");
+                            PrintExpr(sb, guard);
+                        }
                         sb.Append(" -> ");
                         PrintExpr(sb, ex);
                     }
                     break;
             }
+        }
+
+        // A pattern in a place where 'x :: xs' needs parentheses
+        private static void PrintPatternInCons(StringBuilder sb, Pattern pat)
+        {
+            if (pat is PListCons) sb.Append('(');
+            PrintPattern(sb, pat);
+            if (pat is PListCons) sb.Append(')');
         }
 
         private static void PrintPattern(StringBuilder sb, Pattern pat)
@@ -155,7 +173,7 @@ namespace AttoML.Core.Parsing
                     if (pc.Payload != null)
                     {
                         sb.Append(' ');
-                        PrintPattern(sb, pc.Payload);
+                        PrintPatternInCons(sb, pc.Payload);
                     }
                     break;
                 case PList pl:
@@ -171,7 +189,7 @@ namespace AttoML.Core.Parsing
                     sb.Append(']');
                     break;
                 case PListCons plc:
-                    PrintPattern(sb, plc.Head);
+                    PrintPatternInCons(sb, plc.Head);
                     sb.Append("::");
                     PrintPattern(sb, plc.Tail);
                     break;

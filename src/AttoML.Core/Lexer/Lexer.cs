@@ -325,6 +325,7 @@ namespace AttoML.Core.Lexer
                 "match" => TokenKind.Match,
                 "case" => TokenKind.Case,
                 "with" => TokenKind.With,
+                "when" => TokenKind.When,
                 "andthen" => TokenKind.AndThen,
                 "andalso" => TokenKind.AndThen,
                 "orelse" => TokenKind.OrElse,

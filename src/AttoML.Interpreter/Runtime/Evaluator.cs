@@ -291,16 +291,16 @@ namespace AttoML.Interpreter
         }
 
         /// <summary>
-        /// Finds the first case matching the value and extends <paramref name="env"/> with its
+        /// Finds the first case that matches the value and whose guard, if any, is true, and extends <paramref name="env"/> with its
         /// bindings. Leaves <paramref name="env"/> unchanged if none match.
         /// </summary>
-        private static bool TrySelectCase(Value v, List<(Pattern Pat, Expr Expr)> cases, ref Env env, [NotNullWhen(true)] out Expr? branch)
+        private bool TrySelectCase(Value v, List<(Pattern Pat, Expr? Guard, Expr Expr)> cases, ref Env env, [NotNullWhen(true)] out Expr? branch)
         {
-            foreach (var (pat, body) in cases)
+            foreach (var (pat, guard, body) in cases)
             {
                 // A failed match may leave partial bindings behind, so each case gets its own scope
                 var scope = env.Clone();
-                if (TryMatch(v, pat, scope))
+                if (TryMatch(v, pat, scope) && (guard == null || GuardHolds(guard, scope)))
                 {
                     env = scope;
                     branch = body;
@@ -311,9 +311,15 @@ namespace AttoML.Interpreter
             return false;
         }
 
+        private bool GuardHolds(Expr guard, Env scope)
+        {
+            if (Eval(guard, scope) is not BoolVal holds) throw new Exception("Guard is not a bool");
+            return holds.Value;
+        }
+
         private static Exception NonExhaustiveMatch(Value scrut, Match m)
         {
-            var casesDesc = string.Join(" | ", m.Cases.Select(c => DescribePat(c.Pat)));
+            var casesDesc = string.Join(" | ", m.Cases.Select(c => DescribePat(c.Pat) + (c.Guard != null ? " when ..." : "")));
             return new Exception($"Non-exhaustive match on {scrut} with cases {casesDesc}");
         }
 
@@ -362,7 +368,8 @@ namespace AttoML.Interpreter
                 case PListCons plc:
                     return v is ListVal cons && cons.Items.Count > 0
                         && TryMatch(cons.Items[0], plc.Head, scope)
-                        && TryMatch(new ListVal(cons.Items.Skip(1).ToList()), plc.Tail, scope);
+                        // 'x :: _' needs no copy of the tail
+                        && (plc.Tail is PWildcard || TryMatch(new ListVal(cons.Items.Skip(1).ToList()), plc.Tail, scope));
                 case PRecord pr:
                     if (v is not RecordVal rv) return false;
                     foreach (var (fieldName, fieldPat) in pr.Fields)
