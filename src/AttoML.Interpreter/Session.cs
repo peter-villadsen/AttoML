@@ -50,9 +50,10 @@ namespace AttoML.Interpreter
         /// Runs a source text, and reports the name, type and value of each top-level definition and
         /// expression as soon as it has been evaluated. Expressions, and the last value, are named "it".
         /// </summary>
+        /// <param name="warn">Receives the warnings, before anything is run.</param>
         /// <exception cref="AttoMLException">The program is not valid. Nothing has been run or defined.</exception>
         /// <exception cref="AttoException">The program raised an exception. What it defined before that remains.</exception>
-        public void Run(string source, Action<string, Type, Value> report)
+        public void Run(string source, Action<string, Type, Value> report, Action<Warning>? warn = null)
         {
             LoadReferencedPrelude(source);
 
@@ -79,6 +80,11 @@ namespace AttoML.Interpreter
                 undoTypes();
                 undoValues();
                 throw;
+            }
+
+            if (warn != null)
+            {
+                foreach (var warning in Frontend.Warnings) warn(warning);
             }
 
             (Scheme Scheme, Value Value)? last = null;

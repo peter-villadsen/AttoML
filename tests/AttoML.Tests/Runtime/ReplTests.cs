@@ -16,7 +16,7 @@ namespace AttoML.Tests.Runtime
 
         [Theory]
         [InlineData("1 + 1\n", ">> val it : int = 2\n>> ")]
-        [InlineData("match 1 with\n1 -> 2\nend\n", ">> .. .. val it : int = 2\n>> ")]
+        [InlineData("match 1 with\n_ -> 2\nend\n", ">> .. .. val it : int = 2\n>> ")]
         [InlineData("fun f x =\nx + 1\nf 1\n", ">> .. val f : int -> int = <fun>\nval it : int -> int = <fun>\n>> val it : int = 2\n>> ")]
         [InlineData("\"(\"\n", ">> val it : string = \"(\"\n>> ")]
         [InlineData("1 (* a\nb *) + 1\n", ">> .. val it : int = 2\n>> ")]

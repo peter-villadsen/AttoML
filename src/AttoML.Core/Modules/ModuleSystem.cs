@@ -111,6 +111,7 @@ namespace AttoML.Core.Modules
             // Constructors first, so that structures can use them
             foreach (var (name, scheme) in ConstructorSchemes()) e.Add(name, scheme);
             FindEqualityTypes(e);
+            foreach (var adt in Adts.Values) e.SetConstructors(adt.TypeName, adt.Ctors.Select(c => (c.Ctor, c.Payload != null)).ToList());
             foreach (var s in Structures.Values) InferStructure(s, e, ti);
             // Structures are evaluated before anything is opened, so opening comes last here too
             if (declsForOpen != null) ApplyOpens(e, declsForOpen);

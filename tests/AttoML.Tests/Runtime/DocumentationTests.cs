@@ -43,7 +43,7 @@ namespace AttoML.Tests.Runtime
             switch (kind)
             {
                 case "ml":
-                    new Session().Run(code, (_, _, _) => { });
+                    new Session().Run(code, (_, _, _) => { }, warning => Assert.Fail(warning.Describe(code)));
                     break;
                 case "ml norun":
                     var frontend = new Session().Frontend;

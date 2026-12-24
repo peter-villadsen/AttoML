@@ -163,7 +163,21 @@ val it : int -> int = <fun>
 val it : int = -1
 ```
 
-If no case applies, the exception `Match` is raised. There is no warning about missing cases.
+You get a warning if a value has no case. The program still runs, and raises the exception `Match` if it meets such a value:
+
+```repl
+>> datatype light = Off | On | Dimmed of int
+
+>> fun power l = match l with Off -> 0 | Dimmed n when n < 100 -> n end
+warning: line 1, column 15: No case for On, Dimmed _. Cases with 'when' do not count, because the condition can be false
+val power : light -> int = <fun>
+val it : light -> int = <fun>
+
+>> power On
+error: uncaught exception <Match "no case for <On> in Off | Dimmed n when ...">
+```
+
+So when you add a constructor to a datatype, the warnings show you which functions to update. More in [docs/PatternMatching.md](docs/PatternMatching.md).
 
 ### Data types
 
@@ -345,6 +359,7 @@ Not available: `ref` and arrays, functors, abstract types, type abbreviations, `
 - [Type inference](docs/HindleyMilner.md)
 - [Evaluation](docs/Evaluation.md)
 - [Modules](docs/Modules.md)
+- [Pattern matching](docs/PatternMatching.md)
 
 The tests run the example programs and the code samples in this documentation. They also check the type inference with thousands of random programs.
 

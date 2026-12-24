@@ -26,5 +26,6 @@ Library:
 Errors:
 - `AttoMLException` and its subclasses are errors in the program, found before it runs. They have a position in the source.
 - `AttoException` carries an exception of the program itself.
+- A `Warning` is about a valid program. `Frontend.Warnings` has those of the last source text.
 
 Reuse: The frontend is designed for reuse by a future compiler backend.

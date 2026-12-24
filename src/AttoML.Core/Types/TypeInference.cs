@@ -17,6 +17,12 @@ namespace AttoML.Core.Types
     /// </remarks>
     public sealed class TypeInference
     {
+        // How many missing cases a warning lists
+        private const int MaxMissingCases = 4;
+
+        /// <summary>What was found in everything inferred so far. An expression that is inferred twice has its warnings twice.</summary>
+        public List<Warning> Warnings { get; } = new();
+
         public (Subst, Type) Infer(TypeEnv env, Expr expr)
         {
             var subst = new Subst(env);
@@ -311,7 +317,24 @@ namespace AttoML.Core.Types
             var scrutinee = InferExpr(env, m.Scrutinee, subst);
             var result = new TVar();
             InferCases(env, m.Cases, scrutinee, result, subst);
+            WarnAboutMissingCases(env, m);
             return result;
+        }
+
+        private void WarnAboutMissingCases(TypeEnv env, Match m)
+        {
+            string Missing(IEnumerable<Pattern> cases)
+            {
+                var missing = MissingCases.Find(env, cases).Take(MaxMissingCases + 1).ToList();
+                if (missing is [PWildcard]) return "other values (_)";
+                return string.Join(", ", missing.Take(MaxMissingCases).Select(AstPrinter.Print)) + (missing.Count > MaxMissingCases ? ", ..." : "");
+            }
+
+            // A guard can be false, so a case that has one covers nothing for certain
+            var list = Missing(m.Cases.Where(c => c.Guard == null).Select(c => c.Pat));
+            if (list == "") return;
+            var hint = list != Missing(m.Cases.Select(c => c.Pat)) ? ". Cases with 'when' do not count, because the condition can be false" : "";
+            Warnings.Add(new Warning(m.Position, $"No case for {list}{hint}"));
         }
 
         private Type InferRaise(TypeEnv env, Raise r, Subst subst)
@@ -401,7 +424,7 @@ namespace AttoML.Core.Types
 
         private static void InferConstructorPattern(TypeEnv env, TypeEnv scope, Type type, PCtor pc, Subst subst)
         {
-            var name = pc.Module != null ? $"{pc.Module}.{pc.Name}" : pc.Name;
+            var name = pc.FullName;
             if (!env.TryGet(name, out var scheme)) throw new TypeException($"Unknown constructor '{name}' in pattern");
             static bool IsData(Type t) => t is TAdt || t is TConst c && c.Name == TConst.Exn.Name;
 

@@ -79,7 +79,9 @@ namespace AttoML.Interpreter
 
             try
             {
-                session.Run(source, (name, type, value) => Console.WriteLine(Repl.Format(name, type, value)));
+                session.Run(source,
+                    (name, type, value) => Console.WriteLine(Repl.Format(name, type, value)),
+                    warning => Console.Error.WriteLine($"{path}: warning: {warning.Describe(source)}"));
                 return 0;
             }
             catch (Exception ex) when (Repl.Explain(ex, source) != null)

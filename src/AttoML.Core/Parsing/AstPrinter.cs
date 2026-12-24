@@ -212,7 +212,16 @@ namespace AttoML.Core.Parsing
                     if (pc.Payload != null)
                     {
                         sb.Append(' ');
-                        PrintPatternInCons(sb, pc.Payload);
+                        if (pc.Payload is PCtor { Payload: not null })
+                        {
+                            sb.Append('(');
+                            PrintPattern(sb, pc.Payload);
+                            sb.Append(')');
+                        }
+                        else
+                        {
+                            PrintPatternInCons(sb, pc.Payload);
+                        }
                     }
                     break;
                 case PList pl:
@@ -229,7 +238,7 @@ namespace AttoML.Core.Parsing
                     break;
                 case PListCons plc:
                     PrintPatternInCons(sb, plc.Head);
-                    sb.Append("::");
+                    sb.Append(" :: ");
                     PrintPattern(sb, plc.Tail);
                     break;
                 case PRecord pr:

@@ -70,7 +70,7 @@ namespace AttoML.Tests.Advanced
             var (_, ev, expr, _) = CompileAndInitialize(src);
             Assert.Equal("(1, 1)", ev.Eval(expr!, ev.GlobalEnv).ToString());
             // Printing keeps the difference
-            Assert.Contains(src.Contains("Some (") ? "Some (x::rest)" : "Some x::rest", AstPrinter.Print(expr!));
+            Assert.Contains(src.Contains("Some (") ? "Some (x :: rest)" : "Some x :: rest", AstPrinter.Print(expr!));
         }
     }
 }

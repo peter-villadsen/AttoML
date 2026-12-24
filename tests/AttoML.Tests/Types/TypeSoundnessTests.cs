@@ -44,6 +44,7 @@ namespace AttoML.Tests.Types
                 {
                     throw new Exception($"Rejected a program of type {type}: {ex.Message}\n{Show(program)}");
                 }
+                Assert.Empty(ti.Warnings); // the generator handles every case
                 Assert.True(ti.IsInstance(Scheme.Close(inferred), Scheme.Mono(type)), $"Inferred {inferred} instead of {type} for\n{Show(program)}");
                 Run(evaluator, program, inferred);
             }

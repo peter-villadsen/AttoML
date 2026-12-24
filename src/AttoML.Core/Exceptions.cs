@@ -14,19 +14,28 @@ namespace AttoML.Core
         public bool AtEnd { get; init; }
 
         /// <summary>The message, with the line and column if they are known.</summary>
-        public string Describe(string source)
+        public string Describe(string source) => Describe(source, Position, Message);
+
+        internal static string Describe(string source, int position, string message)
         {
-            if (Position < 0 || Position > source.Length) return Message;
+            if (position < 0 || position > source.Length) return message;
             int line = 1, column = 1;
-            for (int i = 0; i < Position; i++)
+            for (int i = 0; i < position; i++)
             {
                 if (source[i] == '\n') { line++; column = 1; } else column++;
             }
-            return $"line {line}, column {column}: {Message}";
+            return $"line {line}, column {column}: {message}";
         }
 
         public AttoMLException(string message) : base(message) { }
         public AttoMLException(string message, Exception inner) : base(message, inner) { }
+    }
+
+    /// <summary>Something in a valid program that is probably a mistake.</summary>
+    public sealed record Warning(int Position, string Message)
+    {
+        /// <summary>The message, with the line and column if they are known.</summary>
+        public string Describe(string source) => AttoMLException.Describe(source, Position, Message);
     }
 
     /// <summary>

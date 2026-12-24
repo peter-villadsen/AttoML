@@ -231,7 +231,7 @@ namespace AttoML.Core.Parsing
             {
                 var (name, pattern) = parameters[i];
                 var start = body.Position;
-                if (pattern != null) body = At(start, new Match(At(start, new Var(name)), new List<(Pattern, Expr?, Expr)> { (pattern, null, body) }));
+                if (pattern != null) body = At(pattern.Position, new Match(At(start, new Var(name)), new List<(Pattern, Expr?, Expr)> { (pattern, null, body) }));
                 body = At(start, new Fun(name, body));
             }
             return (Fun)body;
@@ -275,7 +275,7 @@ namespace AttoML.Core.Parsing
                 var pattern = ParseAtomicPattern();
                 var (annotation, value, rest) = ParseLetRemainder();
                 // let __tmp = value in match __tmp with pattern -> rest
-                var match = At(rest.Position, new Match(new Var("__tmp"), new List<(Pattern, Expr?, Expr)> { (pattern, null, rest) }));
+                var match = At(pattern.Position, new Match(new Var("__tmp"), new List<(Pattern, Expr?, Expr)> { (pattern, null, rest) }));
                 return new Let("__tmp", annotation, value, match);
             }
 

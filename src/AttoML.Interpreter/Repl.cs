@@ -28,7 +28,7 @@ namespace AttoML.Interpreter
                 if (string.IsNullOrWhiteSpace(source)) continue;
                 try
                 {
-                    _session.Run(source, Print);
+                    _session.Run(source, Print, w => _output.WriteLine($"warning: {w.Describe(source)}"));
                 }
                 catch (Exception ex) when (Explain(ex, source) != null)
                 {

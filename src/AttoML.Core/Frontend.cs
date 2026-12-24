@@ -18,6 +18,11 @@ namespace AttoML.Core
         private System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<(string Name, Scheme Scheme)>> _datatypes = new();
         private int _replacedTypes;
 
+        private readonly System.Collections.Generic.List<Warning> _warnings = new();
+
+        /// <summary>The warnings about the source text compiled last, in the order of the text.</summary>
+        public System.Collections.Generic.IReadOnlyList<Warning> Warnings => _warnings.Distinct().OrderBy(w => w.Position).ToList();
+
         public Frontend()
         {
             // Preload base types for builtins (qualified names)
@@ -303,6 +308,7 @@ namespace AttoML.Core
 
         private (System.Collections.Generic.List<Parsing.ModuleDecl> decls, ModuleSystem modules, Expr? expr, Types.Type? exprType) CompileUnguarded(string source)
         {
+            _warnings.Clear();
             var (decls, expr) = Parse(source);
             var ti = new TypeInference();
             var modules = new ModuleSystem();
@@ -323,6 +329,7 @@ namespace AttoML.Core
                 et = subst.Apply(t);
             }
             Persist(modules, tenv, renames);
+            _warnings.AddRange(ti.Warnings);
             return (decls, modules, expr, et);
         }
 
@@ -338,6 +345,7 @@ namespace AttoML.Core
             {
                 _datatypes[adt.TypeName] = modules.ConstructorSchemes(adt).ToList();
                 BaseTypeEnv.SetEquality(adt.TypeName, tenv.HasEquality(adt.TypeName));
+                if (tenv.ConstructorsOf(adt.TypeName) is { } constructors) BaseTypeEnv.SetConstructors(adt.TypeName, constructors);
             }
             foreach (var sig in modules.Signatures.Values)
             {
@@ -401,7 +409,11 @@ namespace AttoML.Core
             {
                 if (env.TryGet(name, out var scheme)) env.Add(name, Rename(scheme, renames));
             }
-            foreach (var (name, newName) in renames) env.SetEquality(newName, env.HasEquality(name));
+            foreach (var (name, newName) in renames)
+            {
+                env.SetEquality(newName, env.HasEquality(name));
+                if (env.ConstructorsOf(name) is { } constructors) env.SetConstructors(newName, constructors);
+            }
         }
 
         private static Scheme Rename(Scheme scheme, System.Collections.Generic.Dictionary<string, string> renames)
@@ -436,7 +448,10 @@ namespace AttoML.Core
         {
             var tenv = BaseTypeEnv.Clone();
             ModuleSystem.ApplyOpens(tenv, decls);
-            return InferValDecls(new TypeInference(), tenv, decls);
+            var ti = new TypeInference();
+            var results = InferValDecls(ti, tenv, decls);
+            _warnings.AddRange(ti.Warnings);
+            return results;
         }
 
         // Infers val declarations and expressions in order, adding each to the environment for the ones that follow

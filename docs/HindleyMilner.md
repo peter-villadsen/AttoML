@@ -1,6 +1,6 @@
 # Hindley–Milner Type Inference
 
-AttoML infers the most general type of every expression, and rejects programs that could go wrong with a type error at run time. A program that passes can still raise an exception, miss a case in a `match`, or loop.
+AttoML infers the most general type of every expression, and rejects programs that could go wrong with a type error at run time. A program that passes can still raise an exception, miss a case in a `match` (with a [warning](PatternMatching.md)), or loop.
 
 ## Types
 

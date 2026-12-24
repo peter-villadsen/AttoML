@@ -102,6 +102,15 @@ namespace AttoML.Tests.Runtime
             Assert.DoesNotContain("   at ", output);
         }
 
+        [Fact]
+        public async Task Warnings_DoNotStopTheProgram()
+        {
+            var (exitCode, output) = await RunSourceAsync("val x = 1;;\nmatch [x] with y :: _ -> y end");
+            Assert.Equal(0, exitCode);
+            Assert.Contains("test.atto: warning: line 2, column 1: No case for []", output);
+            Assert.Contains("val it : int = 1", output);
+        }
+
         [Theory]
         [InlineData("no-such-file.atto", 1, "Cannot read no-such-file.atto")]
         [InlineData("--help", 0, "Usage:")]
@@ -123,6 +132,7 @@ namespace AttoML.Tests.Runtime
         {
             var (exitCode, output) = await Runs.Value[name];
             Assert.True(exitCode == 0, output);
+            Assert.DoesNotContain("warning:", output);
         }
 
         [Theory]

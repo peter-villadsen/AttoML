@@ -41,7 +41,7 @@ val it : int = 0
 | `Overflow` | Results that do not fit in an `int` |
 | `Domain` | Functions in `Math` and `IntInf.pow`, for arguments they are not defined for |
 | `Subscript` | `String.sub` and `String.substring`, for positions outside the string |
-| `Match of string` | A `match` without a case for the value |
+| `Match of string` | A `match` without a case for the value. There is a warning before the program runs, see [PatternMatching.md](PatternMatching.md) |
 | `Io of string` | `TextIO` |
 | `Http of string` | `Http`, also for an error status such as 404 |
 
